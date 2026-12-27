@@ -1,9 +1,14 @@
+
 {
   "name": "moya-avtoshkola-new",
   "version": "1.0.0",
   "private": true,
   "main": "node_modules/expo/AppEntry.js",
-  "scripts": {"start": "expo start", "android": "expo start --android", "ios": "expo start --ios"},
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios"
+  },
   "dependencies": {
     "expo": "~54.0.0",
     "expo-status-bar": "~3.0.8",
@@ -11,5 +16,8 @@
     "react-native": "0.81.4",
     "react-native-safe-area-context": "~5.6.0"
   },
-  "devDependencies": {"@babel/core": "^7.25.2"}
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "babel-preset-expo": "~54.0.0"
+  }
 }
