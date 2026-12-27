@@ -1,4 +1,320 @@
 
+import React, { useState } from 'react';
+import {
+  SafeAreaView,
+  StatusBar,
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  TextInput,
+  StyleSheet
+} from 'react-native';
+
+const C = {
+  bg: '#080C12',
+  panel: '#141B26',
+  panel2: '#1B2431',
+  line: '#303B4A',
+  yellow: '#FFD21C',
+  red: '#E33B36',
+  white: '#F5F7FA',
+  muted: '#9BA7B5'
+};
+
+const MENU = [
+  'Главная',
+  'Ученики',
+  'Календарь занятий',
+  'Касса',
+  'Расходы',
+  'Отчёты',
+  'Автомобили',
+  'Инструкторы',
+  'Методисты',
+  'Экзамены',
+  'Документы',
+  'Настройки'
+];
+
+export default function App() {
+  const [screen, setScreen] = useState('Главная');
+  const [drawer, setDrawer] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const [students, setStudents] = useState([
+    {
+      id: 1,
+      name: 'Иванов Сергей Петрович',
+      phone: '+7 (978) 123-45-67',
+      done: 17,
+      total: 25
+    },
+    {
+      id: 2,
+      name: 'Петрова Анна Викторовна',
+      phone: '+7 (978) 234-56-78',
+      done: 13,
+      total: 25
+    },
+    {
+      id: 3,
+      name: 'Сидоров Алексей Игоревич',
+      phone: '+7 (978) 345-67-89',
+      done: 20,
+      total: 25
+    }
+  ]);
+
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [adding, setAdding] = useState(false);
+
+  const debt = 15000;
+
+  const card = (children, style = {}) => (
+    <View style={[s.card, style]}>
+      {children}
+    </View>
+  );
+
+  const btn = (label, action, outline = false) => (
+    <TouchableOpacity
+      onPress={action}
+      style={[s.btn, outline && s.outline]}
+    >
+      <Text style={[s.btnText, outline && { color: C.yellow }]}>
+        {label}
+      </Text>
+    </TouchableOpacity>
+  );
+
+  const header = (
+    <View style={s.header}>
+      <TouchableOpacity
+        onPress={() => setDrawer(true)}
+        style={s.headerButton}
+      >
+        <Text style={s.headerIcon}>☰</Text>
+      </TouchableOpacity>
+
+      <Text style={s.headerTitle}>{screen}</Text>
+
+      <TouchableOpacity
+        onPress={() => setScreen('Настройки')}
+        style={s.headerButton}
+      >
+        <Text style={s.headerIcon}>⚙</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const home = (
+    <>
+      {card(
+        <>
+          <Text style={s.eyebrow}>ДОБРО ПОЖАЛОВАТЬ</Text>
+          <Text style={s.heroTitle}>Формула</Text>
+          <Text style={s.muted}>
+            Управляйте занятиями и учениками
+          </Text>
+          <Text style={s.car}>🚘</Text>
+          <View style={s.road} />
+        </>,
+        s.hero
+      )}
+
+      {card(
+        <>
+          <Text style={s.muted}>Общий долг учеников</Text>
+          <Text style={s.amount}>
+            {debt.toLocaleString('ru-RU')} ₽
+          </Text>
+        </>,
+        { borderColor: C.yellow }
+      )}
+
+      <View style={s.tiles}>
+        {[
+          'Ученики',
+          'Календарь занятий',
+          'Касса',
+          'Расходы',
+          'Отчёты',
+          'Автомобили',
+          'Инструкторы',
+          'Методисты',
+          'Экзамены'
+        ].map((item, index) => (
+          <TouchableOpacity
+            key={item}
+            style={s.tile}
+            onPress={() => setScreen(item)}
+          >
+            <Text style={s.tileIcon}>
+              {['♟', '▦', '▣', '↘', '▥', '🚘', '♙', '☷', '✓'][index]}
+            </Text>
+            <Text style={s.tileText}>{item}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </>
+  );
+
+  const studentScreen = (
+    <>
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Поиск по ФИО или телефону"
+        placeholderTextColor={C.muted}
+        style={s.input}
+      />
+
+      {btn('＋ Добавить ученика', () => setAdding(!adding))}
+
+      {adding && card(
+        <>
+          <Text style={s.label}>ФИО</Text>
+
+          <TextInput
+            value={newName}
+            onChangeText={setNewName}
+            placeholder="Фамилия Имя Отчество"
+            placeholderTextColor={C.muted}
+            style={s.input}
+          />
+
+          <Text style={s.label}>Телефон</Text>
+
+          <TextInput
+            value={newPhone}
+            onChangeText={setNewPhone}
+            placeholder="+7..."
+            placeholderTextColor={C.muted}
+            style={s.input}
+          />
+
+          <View style={s.row}>
+            {btn('Сохранить', () => {
+              if (newName.trim()) {
+                setStudents(current => [
+                  ...current,
+                  {
+                    id: Date.now(),
+                    name: newName,
+                    phone: newPhone,
+                    done: 0,
+                    total: 25
+                  }
+                ]);
+
+                setNewName('');
+                setNewPhone('');
+                setAdding(false);
+              }
+            })}
+
+            {btn('Отмена', () => setAdding(false), true)}
+          </View>
+        </>
+      )}
+
+      {students
+        .filter(student =>
+          (student.name + ' ' + student.phone)
+            .toLowerCase()
+            .includes(query.toLowerCase())
+        )
+        .map(student => (
+          <View key={student.id} style={s.card}>
+            <Text style={s.name}>{student.name}</Text>
+            <Text style={s.muted}>{student.phone}</Text>
+
+            <Text style={s.yellow}>
+              Пройдено: {student.done}
+              {' · '}
+              Осталось: {student.total - student.done}
+            </Text>
+          </View>
+        ))}
+    </>
+  );
+
+  const generic = (
+    <>
+      {card(
+        <>
+          <Text style={s.name}>{screen}</Text>
+          <Text style={s.muted}>
+            Раздел приложения «Формула»
+          </Text>
+        </>
+      )}
+
+      {btn('На главную', () => setScreen('Главная'), true)}
+    </>
+  );
+
+  return (
+    <SafeAreaView style={s.safe}>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor={C.bg}
+      />
+
+      {header}
+
+      <ScrollView contentContainerStyle={s.body}>
+        {screen === 'Главная'
+          ? home
+          : screen === 'Ученики'
+            ? studentScreen
+            : generic}
+      </ScrollView>
+
+      {drawer && (
+        <View style={s.overlay}>
+          <TouchableOpacity
+            style={s.scrim}
+            onPress={() => setDrawer(false)}
+          />
+
+          <View style={s.drawer}>
+            <Text style={s.drawerTitle}>ФОРМУЛА</Text>
+            <Text style={s.muted}>Автошкола</Text>
+
+            <ScrollView>
+              {MENU.map(item => (
+                <TouchableOpacity
+                  key={item}
+                  style={[
+                    s.menu,
+                    screen === item && s.menuActive
+                  ]}
+                  onPress={() => {
+                    setScreen(item);
+                    setDrawer(false);
+                  }}
+                >
+                  <Text
+                    style={[
+                      s.menuText,
+                      screen === item && { color: '#10141A' }
+                    ]}
+                  >
+                    {item}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
 const s = StyleSheet.create({
   safe: {
     flex: 1,
@@ -6,17 +322,16 @@ const s = StyleSheet.create({
   },
 
   header: {
-    height: 52,
+    height: 54,
     paddingHorizontal: 12,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     borderBottomWidth: 1,
     borderBottomColor: '#202936'
   },
 
   headerButton: {
-    width: 38,
-    height: 44,
+    width: 40,
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -29,22 +344,14 @@ const s = StyleSheet.create({
   headerTitle: {
     flex: 1,
     textAlign: 'center',
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: '900',
     color: C.white
   },
 
   body: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 8,
-    flexGrow: 1
-  },
-
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10
+    padding: 14,
+    paddingBottom: 36
   },
 
   card: {
@@ -57,14 +364,9 @@ const s = StyleSheet.create({
   },
 
   hero: {
-    height: 145,
-    padding: 15,
-    overflow: 'hidden',
+    minHeight: 155,
     backgroundColor: '#111A27',
-    borderColor: '#713033',
-    borderWidth: 1.3,
-    borderRadius: 20,
-    marginBottom: 10
+    borderColor: '#713033'
   },
 
   eyebrow: {
@@ -76,232 +378,120 @@ const s = StyleSheet.create({
 
   heroTitle: {
     color: C.white,
-    fontSize: 25,
+    fontSize: 27,
     fontWeight: '900',
     marginTop: 8
   },
 
-  heroSubtitle: {
+  muted: {
     color: C.muted,
-    fontSize: 12,
-    marginTop: 5
+    fontSize: 13,
+    marginTop: 4
   },
 
-  carArt: {
-    fontSize: 42,
-    textAlign: 'right',
-    marginTop: -2
+  car: {
+    fontSize: 38,
+    textAlign: 'right'
   },
 
-  roadLine: {
+  road: {
     height: 3,
     backgroundColor: C.red,
-    width: '78%',
-    alignSelf: 'flex-end',
-    marginTop: -4,
-    borderRadius: 5
-  },
-
-  debtCard: {
-    borderColor: C.yellow,
-    borderWidth: 1.3,
-    borderRadius: 17,
-    padding: 12,
-    marginBottom: 12,
-    backgroundColor: '#151A25'
-  },
-
-  debtIconBox: {
-    width: 35,
-    height: 35,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-
-  bigIcon: {
-    fontSize: 25,
-    color: C.yellow
-  },
-
-  debtCaption: {
-    color: C.muted,
-    fontSize: 12,
-    fontWeight: '600'
+    width: '75%',
+    alignSelf: 'flex-end'
   },
 
   amount: {
     color: C.yellow,
-    fontSize: 23,
+    fontSize: 25,
     fontWeight: '900',
-    marginTop: 2
+    marginTop: 5
   },
 
   tiles: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    width: '100%',
-    rowGap: 8
+    rowGap: 9
   },
 
   tile: {
     width: '31.5%',
     height: 88,
     backgroundColor: '#151C28',
-    borderColor: '#303B4A',
+    borderColor: C.line,
     borderWidth: 1,
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
-    paddingVertical: 5
+    padding: 5
   },
 
   tileIcon: {
     fontSize: 24,
     color: C.yellow,
-    marginBottom: 5,
-    textAlign: 'center'
+    marginBottom: 5
   },
 
   tileText: {
     color: C.white,
     fontWeight: '800',
     fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 14
+    textAlign: 'center'
   },
 
   btn: {
     backgroundColor: C.yellow,
-    paddingVertical: 13,
-    paddingHorizontal: 15,
+    padding: 12,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 5
+    marginVertical: 5,
+    flex: 1
   },
 
-  btnOutline: {
+  outline: {
     backgroundColor: 'transparent',
     borderWidth: 1,
     borderColor: C.yellow
   },
 
-  btnSmall: {
-    paddingVertical: 9,
-    paddingHorizontal: 10
-  },
-
   btnText: {
     color: '#10141A',
-    fontWeight: '900',
-    fontSize: 13
+    fontWeight: '900'
   },
 
-  search: {
-    backgroundColor: C.panel2,
+  input: {
+    backgroundColor: '#1B2431',
     borderWidth: 1,
     borderColor: C.line,
-    borderRadius: 13,
-    padding: 14,
+    borderRadius: 12,
+    padding: 12,
     color: C.white,
-    marginBottom: 12
-  },
-
-  avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#344255',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: C.yellow
-  },
-
-  avatarText: {
-    color: C.white,
-    fontWeight: '900',
-    fontSize: 17
-  },
-
-  personName: {
-    color: C.white,
-    fontWeight: '900',
-    fontSize: 15
-  },
-
-  smallYellow: {
-    color: C.yellow,
-    fontSize: 11,
-    fontWeight: '800',
-    marginTop: 5
-  },
-
-  sectionTitle: {
-    color: C.white,
-    fontSize: 17,
-    fontWeight: '900'
+    marginVertical: 6
   },
 
   label: {
     color: C.muted,
     fontSize: 12,
-    fontWeight: '800',
-    marginTop: 12,
-    marginBottom: 6
+    fontWeight: '800'
   },
 
-  input: {
-    backgroundColor: C.panel2,
-    borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 10,
-    padding: 12,
+  row: {
+    flexDirection: 'row',
+    gap: 8
+  },
+
+  name: {
     color: C.white,
-    marginBottom: 5
-  },
-
-  infoRow: {
-    justifyContent: 'space-between',
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: C.line
-  },
-
-  white: {
-    color: C.white,
-    fontSize: 13,
-    fontWeight: '700'
+    fontWeight: '900',
+    fontSize: 15
   },
 
   yellow: {
     color: C.yellow,
-    fontWeight: '900'
-  },
-
-  calendarGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: 15
-  },
-
-  day: {
-    width: '14.28%',
-    height: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 9
-  },
-
-  dayActive: {
-    backgroundColor: C.yellow
-  },
-
-  dayText: {
-    color: C.white,
-    fontWeight: '700'
+    fontWeight: '800',
+    marginTop: 7
   },
 
   overlay: {
@@ -323,35 +513,26 @@ const s = StyleSheet.create({
     borderColor: C.line
   },
 
-  profile: {
-    paddingVertical: 18,
-    borderBottomWidth: 1,
-    borderColor: C.line,
-    marginBottom: 12
+  drawerTitle: {
+    color: C.yellow,
+    fontSize: 22,
+    fontWeight: '900',
+    marginTop: 12
   },
 
-  menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  menu: {
     padding: 13,
     borderRadius: 12,
-    marginBottom: 4
+    marginTop: 4
   },
 
   menuActive: {
     backgroundColor: C.yellow
   },
 
-  menuIcon: {
-    width: 32,
-    fontSize: 20,
-    color: C.yellow
-  },
-
   menuText: {
     color: C.white,
-    fontSize: 14,
-    fontWeight: '700'
+    fontWeight: '700',
+    fontSize: 14
   }
 });
-
