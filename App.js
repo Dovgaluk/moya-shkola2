@@ -1,4 +1,3 @@
-
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, TouchableOpacity, ScrollView, TextInput,
@@ -8,6 +7,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as DocumentPicker from 'expo-document-picker';
+import * as Sharing from 'expo-sharing';
 
 const C = {
   bg: '#080C12', panel: '#141B26', panel2: '#1B2431',
@@ -64,15 +66,13 @@ export default function App() {
   const [screen, setScreen] = useState('Главная');
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const [students, setStudents] = useState([
-    { id: '1', name: 'Иванов Иван', phone: '', group: '', photo: null },
-    { id: '2', name: 'Петрова Анна', phone: '', group: '', photo: null },
-    { id: '3', name: 'Сидоров Алексей', phone: '', group: '', photo: null }
-  ]);
+  // При первой установке список учеников пустой
+  const [students, setStudents] = useState([]);
 
   const [trash, setTrash] = useState([]);
   const [storageLoaded, setStorageLoaded] = useState(false);
 
+  // Календарь и расписание
   const [slots, setSlots] = useState([]);
   const [selectedDate, setSelectedDate] = useState(keyOf(now));
   const [monthDate, setMonthDate] = useState(
@@ -82,6 +82,7 @@ export default function App() {
   const [schedulePublished, setSchedulePublished] = useState(false);
   const [instructorFilter, setInstructorFilter] = useState('Все');
 
+  // Карточка ученика
   const [studentModal, setStudentModal] = useState(false);
   const [editingStudentId, setEditingStudentId] = useState(null);
   const [studentName, setStudentName] = useState('');
@@ -89,6 +90,7 @@ export default function App() {
   const [studentGroup, setStudentGroup] = useState('');
   const [studentPhoto, setStudentPhoto] = useState(null);
 
+  // Слоты календаря
   const [slotModal, setSlotModal] = useState(false);
   const [slotTime, setSlotTime] = useState('09:00');
   const [slotInstructor, setSlotInstructor] = useState('');
@@ -99,13 +101,19 @@ export default function App() {
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedSlot, setSelectedSlot] = useState(null);
 
+  // Рабочее время
   const [workModal, setWorkModal] = useState(false);
   const [workStart, setWorkStart] = useState('08:00');
   const [workEnd, setWorkEnd] = useState('20:00');
 
+  // Касса и расходы
+  const [transactions, setTransactions] = useState([]);
+  const [transactionAmount, setTransactionAmount] = useState('');
+  const [transactionNote, setTransactionNote] = useState('');
+
   const [studentDetails, setStudentDetails] = useState(null);
 
-  // Загрузка учеников и корзины
+  // Загрузка всех сохранённых данных
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -123,14 +131,33 @@ export default function App() {
               item.deletedAt &&
               Date.now() - item.deletedAt < TRASH_MS
             );
-
             setTrash(validTrash);
+          }
+
+          if (Array.isArray(data.slots)) {
+            setSlots(data.slots);
+          }
+
+          if (typeof data.schedulePublished === 'boolean') {
+            setSchedulePublished(data.schedulePublished);
+          }
+
+          if (typeof data.workStart === 'string') {
+            setWorkStart(data.workStart);
+          }
+
+          if (typeof data.workEnd === 'string') {
+            setWorkEnd(data.workEnd);
+          }
+
+          if (Array.isArray(data.transactions)) {
+            setTransactions(data.transactions);
           }
         }
       } catch (error) {
         Alert.alert(
           'Ошибка загрузки',
-          'Не удалось прочитать сохранённые данные учеников.'
+          'Не удалось прочитать сохранённые данные.'
         );
       } finally {
         setStorageLoaded(true);
@@ -140,20 +167,37 @@ export default function App() {
     loadData();
   }, []);
 
-  // Автоматическое сохранение учеников и корзины
+  // Автоматическое сохранение учеников, календаря и кассы
   useEffect(() => {
     if (!storageLoaded) return;
 
     AsyncStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ students, trash })
+      JSON.stringify({
+        students,
+        trash,
+        slots,
+        schedulePublished,
+        workStart,
+        workEnd,
+        transactions
+      })
     ).catch(() => {
       Alert.alert(
         'Ошибка сохранения',
-        'Не удалось сохранить данные учеников.'
+        'Не удалось сохранить данные приложения.'
       );
     });
-  }, [students, trash, storageLoaded]);
+  }, [
+    students,
+    trash,
+    slots,
+    schedulePublished,
+    workStart,
+    workEnd,
+    transactions,
+    storageLoaded
+  ]);
 
   // Автоматическая очистка корзины старше 180 дней
   useEffect(() => {
@@ -315,27 +359,18 @@ export default function App() {
 
     Alert.alert(
       'Удалить ученика?',
-      `${student.name} будет перемещён в корзину. Его занятия сохранятся.`,
+      `${student.name} будет перемещён в корзину на 180 дней.`,
       [
         { text: 'Отмена', style: 'cancel' },
         {
           text: 'В корзину',
           style: 'destructive',
           onPress: () => {
-            const deletedStudent = {
-              ...student,
-              deletedAt: Date.now()
-            };
-
-            setStudents(prev =>
-              prev.filter(s => s.id !== student.id)
-            );
-
+            setStudents(prev => prev.filter(s => s.id !== student.id));
             setTrash(prev => [
-              ...prev.filter(s => s.id !== student.id),
-              deletedStudent
+              ...prev,
+              { ...student, deletedAt: Date.now() }
             ]);
-
             setStudentDetails(null);
           }
         }
@@ -343,49 +378,27 @@ export default function App() {
     );
   };
 
-  // Восстановление ученика
   const restoreStudent = student => {
-    setTrash(prev =>
-      prev.filter(s => s.id !== student.id)
-    );
+    setTrash(prev => prev.filter(s => s.id !== student.id));
 
-    const { deletedAt, ...restoredStudent } = student;
+    const { deletedAt, ...restored } = student;
 
     setStudents(prev =>
-      sortStudents([
-        ...prev.filter(s => s.id !== student.id),
-        restoredStudent
-      ])
-    );
-
-    Alert.alert(
-      'Ученик восстановлен',
-      `${student.name} снова появился в списке учеников.`
+      sortStudents([...prev, restored])
     );
   };
 
-  // Полное удаление ученика
-  const permanentlyDeleteStudent = student => {
+  const deleteStudentForever = student => {
     Alert.alert(
       'Удалить навсегда?',
       `Карточка «${student.name}» будет удалена без возможности восстановления.`,
       [
         { text: 'Отмена', style: 'cancel' },
         {
-          text: 'Удалить навсегда',
+          text: 'Удалить',
           style: 'destructive',
           onPress: () => {
-            setTrash(prev =>
-              prev.filter(s => s.id !== student.id)
-            );
-
-            // Убираем привязку к удалённому ученику,
-            // но сами занятия остаются в календаре.
-            setSlots(prev => prev.map(slot =>
-              slot.studentId === student.id
-                ? { ...slot, studentId: null }
-                : slot
-            ));
+            setTrash(prev => prev.filter(s => s.id !== student.id));
           }
         }
       ]
@@ -393,43 +406,30 @@ export default function App() {
   };
 
   const clearTrash = () => {
-    if (trash.length === 0) return;
-
     Alert.alert(
       'Очистить корзину?',
-      'Все ученики из корзины будут удалены навсегда.',
+      'Все записи будут удалены навсегда.',
       [
         { text: 'Отмена', style: 'cancel' },
         {
           text: 'Очистить',
           style: 'destructive',
-          onPress: () => {
-            const deletedIds = trash.map(s => s.id);
-
-            setTrash([]);
-
-            setSlots(prev => prev.map(slot =>
-              deletedIds.includes(slot.studentId)
-                ? { ...slot, studentId: null }
-                : slot
-            ));
-          }
+          onPress: () => setTrash([])
         }
       ]
     );
   };
 
-  // Создание занятия
+  // Создание нового слота
   const openNewSlot = () => {
     setEditingSlot(null);
     setSlotTime('09:00');
-    setSlotInstructor(
-      instructorFilter === 'Все' ? '' : instructorFilter
-    );
+    setSlotInstructor('');
     setSlotComment('');
     setSlotModal(true);
   };
 
+  // Редактирование слота
   const openEditSlot = slot => {
     setEditingSlot(slot);
     setSlotTime(timeOf(slot.start));
@@ -442,802 +442,402 @@ export default function App() {
     const start = parseTime(slotTime);
 
     if (start === null) {
-      Alert.alert(
-        'Неверное время',
-        'Введите время в формате ЧЧ:ММ.'
-      );
-      return;
-    }
-
-    if (!slotInstructor.trim()) {
-      Alert.alert(
-        'Инструктор',
-        'Укажите инструктора для этого занятия.'
-      );
+      Alert.alert('Неверное время', 'Введите время в формате ЧЧ:ММ.');
       return;
     }
 
     if (start + DURATION > 24 * 60) {
-      Alert.alert(
-        'Неверное время',
-        'Занятие не может выходить за пределы суток.'
-      );
+      Alert.alert('Неверное время', 'Занятие не может выходить за пределы суток.');
       return;
     }
 
-    const conflict = slots.some(s => {
-      if (s.date !== selectedDate) return false;
-      if (editingSlot && s.id === editingSlot.id) return false;
-      if (s.instructor !== slotInstructor.trim()) return false;
-
-      return (
-        start < s.start + (s.duration || DURATION) &&
-        start + DURATION > s.start
-      );
-    });
-
-    if (conflict) {
-      Alert.alert(
-        'Пересечение занятий',
-        'У этого инструктора уже есть занятие в выбранное время.'
-      );
-      return;
-    }
-
-    const updated = {
+    const slot = {
       id: editingSlot?.id || String(Date.now()),
       date: selectedDate,
       start,
-      duration: DURATION,
+      end: start + DURATION,
       instructor: slotInstructor.trim(),
       comment: slotComment.trim(),
-      status: editingSlot?.status || 'free',
-      studentId: editingSlot?.studentId || null
+      studentId: editingSlot?.studentId || null,
+      status: editingSlot?.status || 'free'
     };
 
-    setSlots(prev => editingSlot
-      ? prev.map(s => s.id === editingSlot.id ? updated : s)
-      : [...prev, updated]
-    );
+    setSlots(prev => {
+      const withoutCurrent = prev.filter(s => s.id !== slot.id);
+      const conflict = withoutCurrent.some(s =>
+        s.date === slot.date &&
+        s.instructor === slot.instructor &&
+        start < s.end &&
+        start + DURATION > s.start
+      );
+
+      if (conflict) {
+        Alert.alert(
+          'Время занято',
+          'У этого инструктора уже есть занятие в выбранное время.'
+        );
+        return prev;
+      }
+
+      return [...withoutCurrent, slot].sort((a, b) =>
+        a.date.localeCompare(b.date) || a.start - b.start
+      );
+    });
 
     setSlotModal(false);
   };
 
-  const setStatus = (slot, status) => {
-    setSlots(prev => prev.map(s => {
-      if (s.id !== slot.id) return s;
-
-      return {
-        ...s,
-        status,
-        studentId:
-          status === 'free' || status === 'reserved'
-            ? null
-            : s.studentId
-      };
-    }));
-  };
-
   const deleteSlot = slot => {
     Alert.alert(
-      'Удалить занятие?',
-      'Слот будет удалён из расписания.',
+      'Удалить слот?',
+      'Это действие нельзя отменить.',
       [
         { text: 'Отмена', style: 'cancel' },
         {
           text: 'Удалить',
           style: 'destructive',
-          onPress: () =>
-            setSlots(prev =>
-              prev.filter(s => s.id !== slot.id)
-            )
+          onPress: () => setSlots(prev => prev.filter(s => s.id !== slot.id))
         }
       ]
     );
   };
 
-  const chooseStudentForSlot = student => {
+  const openStudentChoice = slot => {
+    setSelectedSlot(slot);
+    setStudentSearch('');
+    setStudentChoice(true);
+  };
+
+  const assignStudent = student => {
     if (!selectedSlot) return;
 
     setSlots(prev => prev.map(s =>
       s.id === selectedSlot.id
-        ? { ...s, status: 'booked', studentId: student.id }
+        ? { ...s, studentId: student.id, status: 'booked' }
         : s
     ));
 
     setStudentChoice(false);
-    setStudentSearch('');
     setSelectedSlot(null);
   };
 
-  const openSlotActions = slot => {
-    setSelectedSlot(slot);
-
-    if (slot.status === 'free') {
-      const buttons = [
-        {
-          text: 'Изменить занятие',
-          onPress: () => openEditSlot(slot)
-        },
-        {
-          text: 'Резервировать для инструктора',
-          onPress: () => setStatus(slot, 'reserved')
-        },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => deleteSlot(slot)
-        }
-      ];
-
-      if (schedulePublished) {
-        buttons.unshift({
-          text: 'Записать ученика',
-          onPress: () => setStudentChoice(true)
-        });
-      }
-
-      buttons.push({
-        text: 'Закрыть',
-        style: 'cancel'
-      });
-
-      Alert.alert(
-        'Свободное время',
-        timeOf(slot.start),
-        buttons
-      );
-
-      return;
-    }
-
-    Alert.alert(
-      'Управление занятием',
-      timeOf(slot.start),
-      [
-        {
-          text: 'Проведено',
-          onPress: () => setStatus(slot, 'done')
-        },
-        {
-          text: 'Прогул',
-          onPress: () => setStatus(slot, 'прогул')
-        },
-        {
-          text: 'Освободить слот',
-          onPress: () => setStatus(slot, 'free')
-        },
-        {
-          text: 'Резерв инструктора',
-          onPress: () => setStatus(slot, 'reserved')
-        },
-        {
-          text: 'Изменить время и инструктора',
-          onPress: () => openEditSlot(slot)
-        },
-        {
-          text: 'Удалить занятие',
-          style: 'destructive',
-          onPress: () => deleteSlot(slot)
-        },
-        {
-          text: 'Закрыть',
-          style: 'cancel'
-        }
-      ]
-    );
+  const clearStudentFromSlot = slot => {
+    setSlots(prev => prev.map(s =>
+      s.id === slot.id
+        ? { ...s, studentId: null, status: 'free' }
+        : s
+    ));
   };
 
-  const togglePublication = () => {
-    const next = !schedulePublished;
-    setSchedulePublished(next);
-
-    Alert.alert(
-      next ? 'Расписание опубликовано' : 'Режим редактирования',
-      next
-        ? 'Свободные слоты доступны для записи.'
-        : 'Запись учеников временно закрыта на время редактирования.'
-    );
+  const changeSlotStatus = (slot, status) => {
+    setSlots(prev => prev.map(s =>
+      s.id === slot.id ? { ...s, status } : s
+    ));
   };
 
-  const selectToday = () => {
-    const d = new Date();
-
-    setSelectedDate(keyOf(d));
-    setMonthDate(
-      new Date(d.getFullYear(), d.getMonth(), 1)
-    );
-    setMonthOpen(false);
-  };
-
-  const selectDay = day => {
-    if (!day) return;
-
-    setSelectedDate(keyOf(new Date(
-      monthDate.getFullYear(),
-      monthDate.getMonth(),
-      day
-    )));
-
-    setMonthOpen(false);
+  const togglePublish = () => {
+    setSchedulePublished(prev => !prev);
   };
 
   const saveWorkTime = () => {
-    const a = parseTime(workStart);
-    const b = parseTime(workEnd);
+    const start = parseTime(workStart);
+    const end = parseTime(workEnd);
 
-    if (a === null || b === null || b <= a) {
+    if (start === null || end === null || start >= end) {
       Alert.alert(
         'Проверьте время',
-        'Укажите правильное начало и окончание рабочего дня.'
+        'Начало рабочего дня должно быть раньше окончания.'
       );
       return;
     }
 
     setWorkModal(false);
-
-    Alert.alert(
-      'Сохранено',
-      `Рабочее время: ${workStart}–${workEnd}. Слоты создаются вручную.`
-    );
   };
 
-  // Шапка
-  const renderHeader = () => (
-    <View style={styles.header}>
-      <TouchableOpacity
-        onPress={() => setMenuOpen(true)}
-        style={styles.headerSide}
-      >
-        <Text style={styles.menuIcon}>☰</Text>
-      </TouchableOpacity>
+  // Создание резервной копии всех данных
+  const createBackup = async () => {
+    try {
+      const backup = {
+        app: 'formula-driving-school',
+        version: 2,
+        createdAt: new Date().toISOString(),
+        students,
+        trash,
+        slots,
+        schedulePublished,
+        workStart,
+        workEnd,
+        transactions
+      };
 
-      <Text style={styles.brand}>ФОРМУЛА</Text>
+      const uri =
+        FileSystem.cacheDirectory +
+        'formula-backup-' +
+        new Date().toISOString().replace(/[:.]/g, '-') +
+        '.json';
 
-      <TouchableOpacity
-        onPress={openStudentForm}
-        style={styles.headerSide}
-      >
-        <Text style={styles.plusIcon}>＋</Text>
-      </TouchableOpacity>
-    </View>
-  );
+      await FileSystem.writeAsStringAsync(
+        uri,
+        JSON.stringify(backup, null, 2)
+      );
 
-  // Месячный календарь
-  const renderMonth = () => (
-    <View style={styles.monthPanel}>
-      <View style={styles.monthHeader}>
-        <TouchableOpacity
-          onPress={() => setMonthDate(
-            new Date(
-              monthDate.getFullYear(),
-              monthDate.getMonth() - 1,
-              1
-            )
-          )}
-        >
-          <Text style={styles.monthArrow}>‹</Text>
-        </TouchableOpacity>
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/json',
+          dialogTitle: 'Сохранить резервную копию Формулы'
+        });
+      } else {
+        Alert.alert('Копия создана', 'Файл сохранён: ' + uri);
+      }
+    } catch (error) {
+      Alert.alert(
+        'Ошибка',
+        'Не удалось создать резервную копию.'
+      );
+    }
+  };
 
-        <Text style={styles.monthTitle}>
-          {MONTHS[monthDate.getMonth()]} {monthDate.getFullYear()}
-        </Text>
+  // Восстановление данных из резервной копии
+  const restoreBackup = async () => {
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'text/json'],
+        copyToCacheDirectory: true,
+        multiple: false
+      });
 
-        <TouchableOpacity
-          onPress={() => setMonthDate(
-            new Date(
-              monthDate.getFullYear(),
-              monthDate.getMonth() + 1,
-              1
-            )
-          )}
-        >
-          <Text style={styles.monthArrow}>›</Text>
-        </TouchableOpacity>
-      </View>
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
 
-      <View style={styles.weekRow}>
-        {WEEK.map(d => (
-          <Text key={d} style={styles.weekDay}>{d}</Text>
-        ))}
-      </View>
+      const raw = await FileSystem.readAsStringAsync(
+        picked.assets[0].uri
+      );
 
-      <View style={styles.daysGrid}>
-        {monthCells.map((day, index) => {
-          const value = day ? keyOf(new Date(
-            monthDate.getFullYear(),
-            monthDate.getMonth(),
-            day
-          )) : '';
+      const data = JSON.parse(raw);
 
-          const active = value === selectedDate;
-          const dayHasSlots = slots.some(s => s.date === value);
+      if (
+        data.app !== 'formula-driving-school' ||
+        !Array.isArray(data.students) ||
+        !Array.isArray(data.slots)
+      ) {
+        Alert.alert(
+          'Неверный файл',
+          'Это не резервная копия приложения «Формула».'
+        );
+        return;
+      }
 
-          return (
-            <TouchableOpacity
-              key={index}
-              disabled={!day}
-              onPress={() => selectDay(day)}
-              style={[
-                styles.dayCell,
-                active && styles.dayActive
-              ]}
-            >
-              <Text style={[
-                styles.dayText,
-                active && styles.dayActiveText
-              ]}>
-                {day || ''}
-              </Text>
+      Alert.alert(
+        'Восстановить данные?',
+        'Текущие данные будут заменены данными из выбранной копии.',
+        [
+          { text: 'Отмена', style: 'cancel' },
+          {
+            text: 'Восстановить',
+            style: 'destructive',
+            onPress: async () => {
+              const restored = {
+                students: data.students,
+                trash: Array.isArray(data.trash) ? data.trash : [],
+                slots: data.slots,
+                schedulePublished: !!data.schedulePublished,
+                workStart: data.workStart || '08:00',
+                workEnd: data.workEnd || '20:00',
+                transactions: Array.isArray(data.transactions)
+                  ? data.transactions
+                  : []
+              };
 
-              {dayHasSlots && <View style={styles.dayDot} />}
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-    </View>
-  );
+              await AsyncStorage.setItem(
+                STORAGE_KEY,
+                JSON.stringify(restored)
+              );
 
-  const renderLegend = () => (
-    <View style={styles.legend}>
-      {Object.entries(STATUS).map(([key, item]) => (
-        <View key={key} style={styles.legendItem}>
-          <View style={[
-            styles.dot,
-            { backgroundColor: item.color }
-          ]} />
-          <Text style={styles.legendText}>{item.title}</Text>
-        </View>
-      ))}
-    </View>
-  );
+              setStudents(restored.students);
+              setTrash(restored.trash);
+              setSlots(restored.slots);
+              setSchedulePublished(restored.schedulePublished);
+              setWorkStart(restored.workStart);
+              setWorkEnd(restored.workEnd);
+              setTransactions(restored.transactions);
 
-  const renderFilters = () => (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.filterScroll}
-    >
-      {['Все', ...instructors].map(name => (
-        <TouchableOpacity
-          key={name}
-          onPress={() => setInstructorFilter(name)}
-          style={[
-            styles.filterChip,
-            instructorFilter === name && styles.filterChipActive
-          ]}
-        >
-          <Text style={[
-            styles.filterText,
-            instructorFilter === name && styles.filterTextActive
-          ]}>
-            {name}
-          </Text>
-        </TouchableOpacity>
-      ))}
-    </ScrollView>
-  );
+              Alert.alert(
+                'Готово',
+                'Данные успешно восстановлены.'
+              );
+            }
+          }
+        ]
+      );
+    } catch (error) {
+      Alert.alert(
+        'Ошибка восстановления',
+        'Не удалось прочитать выбранный файл.'
+      );
+    }
+  };
 
-  const renderSlotCard = slot => {
-    const info = STATUS[slot.status] || STATUS.free;
-    const pupil = studentNameOf(slot.studentId);
+  // Добавление операции в кассу или расходы
+  const addTransaction = type => {
+    const amount = Number(
+      String(transactionAmount).replace(',', '.')
+    );
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      Alert.alert(
+        'Проверьте сумму',
+        'Введите сумму больше нуля.'
+      );
+      return;
+    }
+
+    const item = {
+      id: String(Date.now()),
+      type,
+      amount,
+      note: transactionNote.trim(),
+      date: keyOf(new Date()),
+      createdAt: Date.now()
+    };
+
+    setTransactions(prev => [item, ...prev]);
+    setTransactionAmount('');
+    setTransactionNote('');
+  };
+
+  // Касса и расходы
+  const renderFinance = type => {
+    const rows = transactions.filter(t => t.type === type);
+    const total = rows.reduce(
+      (sum, t) => sum + Number(t.amount || 0),
+      0
+    );
 
     return (
-      <TouchableOpacity
-        key={slot.id}
-        onPress={() => openSlotActions(slot)}
-        style={[
-          styles.slotCard,
-          { borderColor: info.color }
-        ]}
-      >
-        <View style={[
-          styles.slotStripe,
-          { backgroundColor: info.color }
-        ]} />
-
-        <Text style={styles.slotTime}>
-          {timeOf(slot.start)}
+      <View style={styles.content}>
+        <Text style={styles.sectionTitle}>
+          {type === 'income' ? 'Касса' : 'Расходы'}
         </Text>
 
-        <Text style={styles.slotEnd}>
-          до {timeOf(slot.start + DURATION)}
-        </Text>
+        <View style={styles.formCard}>
+          <Text style={styles.fieldLabel}>Сумма, ₽</Text>
 
-        <Text style={[
-          styles.slotStatus,
-          { color: info.color }
-        ]}>
-          {info.title}
-        </Text>
+          <TextInput
+            style={styles.input}
+            value={transactionAmount}
+            onChangeText={setTransactionAmount}
+            keyboardType="decimal-pad"
+            placeholder="Например, 1500"
+            placeholderTextColor={C.muted}
+          />
 
-        {pupil ? (
-          <Text style={styles.slotPupil}>{pupil}</Text>
-        ) : null}
+          <Text style={styles.fieldLabel}>Комментарий</Text>
 
-        <Text style={styles.slotInstructor}>
-          {slot.instructor || 'Инструктор не указан'}
-        </Text>
+          <TextInput
+            style={styles.input}
+            value={transactionNote}
+            onChangeText={setTransactionNote}
+            placeholder="За что платёж или расход"
+            placeholderTextColor={C.muted}
+          />
 
-        {slot.comment ? (
-          <Text
-            style={styles.slotComment}
-            numberOfLines={2}
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={() => addTransaction(type)}
           >
-            {slot.comment}
-          </Text>
-        ) : null}
+            <Text style={styles.primaryButtonText}>
+              {type === 'income'
+                ? '＋ Добавить поступление'
+                : '－ Добавить расход'}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
-        <Text style={styles.slotLength}>90 минут</Text>
-      </TouchableOpacity>
+        <View style={styles.trashInfo}>
+          <Text style={styles.trashInfoTitle}>
+            Итого: {total.toLocaleString('ru-RU')} ₽
+          </Text>
+          <Text style={styles.trashInfoText}>
+            Записей: {rows.length}
+          </Text>
+        </View>
+
+        {rows.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>
+              Записей пока нет
+            </Text>
+            <Text style={styles.emptyHint}>
+              Добавьте первую операцию выше.
+            </Text>
+          </View>
+        ) : (
+          rows.map(item => (
+            <View key={item.id} style={styles.trashCard}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.studentName}>
+                  {item.note ||
+                    (type === 'income'
+                      ? 'Поступление'
+                      : 'Расход')}
+                </Text>
+                <Text style={styles.studentDetail}>
+                  {item.date}
+                </Text>
+              </View>
+
+              <Text
+                style={[
+                  styles.studentName,
+                  {
+                    color: type === 'income'
+                      ? C.green
+                      : C.red
+                  }
+                ]}
+              >
+                {type === 'income' ? '+' : '−'}
+                {Number(item.amount).toLocaleString('ru-RU')} ₽
+              </Text>
+            </View>
+          ))
+        )}
+      </View>
     );
   };
 
-  // Экран календаря
-  const renderCalendar = () => (
+  // Настройки и резервное копирование
+  const renderSettings = () => (
     <View style={styles.content}>
-      <View style={styles.calendarToolbar}>
-        <TouchableOpacity
-          style={styles.calendarButton}
-          onPress={() => setMonthOpen(v => !v)}
-        >
-          <Text style={styles.calendarButtonText}>
-            ▦ Календарь {monthOpen ? '▲' : '▼'}
-          </Text>
-        </TouchableOpacity>
+      <Text style={styles.sectionTitle}>Настройки</Text>
 
-        <TouchableOpacity
-          style={styles.todayButton}
-          onPress={selectToday}
-        >
-          <Text style={styles.todayText}>Сегодня</Text>
-        </TouchableOpacity>
-      </View>
-
-      {monthOpen && renderMonth()}
-
-      <Text style={styles.dateHeading}>
-        {selectedDateLabel}
-      </Text>
-
-      <View style={styles.publicationRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.publicationTitle}>
-            {schedulePublished
-              ? 'Расписание опубликовано'
-              : 'Режим редактирования'}
-          </Text>
-
-          <Text style={styles.publicationHint}>
-            {schedulePublished
-              ? 'Свободные слоты доступны для записи'
-              : 'Запись учеников временно закрыта'}
-          </Text>
-        </View>
-
-        <TouchableOpacity
-          onPress={togglePublication}
-          style={[
-            styles.publishButton,
-            schedulePublished && styles.publishedButton
-          ]}
-        >
-          <Text style={styles.publishButtonText}>
-            {schedulePublished ? 'Снять' : 'Опубликовать'}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {renderFilters()}
-      {renderLegend()}
-
-      <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitle}>Занятия</Text>
-        <Text style={styles.countText}>
-          {daySlots.length} слотов
-        </Text>
-      </View>
-
-      {daySlots.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyIcon}>▦</Text>
-          <Text style={styles.emptyTitle}>
-            Занятий пока нет
-          </Text>
-          <Text style={styles.emptyHint}>
-            Добавьте свободное время вручную. Каждый слот длится 1,5 часа.
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.slotsGrid}>
-          {daySlots.map(renderSlotCard)}
-        </View>
-      )}
-
-      <TouchableOpacity
-        style={styles.primaryButton}
-        onPress={openNewSlot}
-      >
-        <Text style={styles.primaryButtonText}>
-          ＋ Добавить слот
-        </Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.secondaryButton}
-        onPress={() => setWorkModal(true)}
-      >
-        <Text style={styles.secondaryButtonText}>
-          ⚙ Рабочее время
-        </Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  // Главная
-  const renderHome = () => (
-    <View style={styles.content}>
-      <View style={styles.welcomeCard}>
-        <Text style={styles.welcomeOverline}>АВТОШКОЛА</Text>
-        <Text style={styles.welcomeTitle}>
-          Добро пожаловать!
-        </Text>
-        <Text style={styles.welcomeText}>
-          Система управления автошколой «Формула»
-        </Text>
-      </View>
-
-      <View style={styles.dashboard}>
-        <TouchableOpacity
-          style={styles.dashboardCard}
-          onPress={() => changeScreen('Ученики')}
-        >
-          <Text style={styles.dashboardNumber}>
-            {students.length}
-          </Text>
-          <Text style={styles.dashboardLabel}>Ученики</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.dashboardCard}
-          onPress={() => changeScreen('Календарь занятий')}
-        >
-          <Text style={styles.dashboardNumber}>
-            {slots.length}
-          </Text>
-          <Text style={styles.dashboardLabel}>Слоты</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.dashboardCard}
-          onPress={() => changeScreen('Инструкторы')}
-        >
-          <Text style={styles.dashboardNumber}>
-            {instructors.length}
-          </Text>
-          <Text style={styles.dashboardLabel}>Инструкторы</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.dashboardCard}
-          onPress={() => changeScreen('Отчёты')}
-        >
-          <Text style={styles.dashboardNumber}>—</Text>
-          <Text style={styles.dashboardLabel}>Отчёты</Text>
-        </TouchableOpacity>
-      </View>
-
-      <Text style={styles.sectionTitle}>Быстрый доступ</Text>
-
-      {[
-        'Календарь занятий',
-        'Ученики',
-        'Инструкторы',
-        'Касса'
-      ].map(item => (
-        <TouchableOpacity
-          key={item}
-          style={styles.homeLink}
-          onPress={() => changeScreen(item)}
-        >
-          <Text style={styles.homeLinkText}>{item}</Text>
-          <Text style={styles.homeLinkArrow}>›</Text>
-        </TouchableOpacity>
-      ))}
-    </View>
-  );
-
-  // Карточки учеников
-  const renderStudents = () => (
-    <View style={styles.content}>
-      <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitle}>Ученики</Text>
-        <Text style={styles.countText}>
-          {students.length} чел.
-        </Text>
-      </View>
-
-      {sortedStudents.map(student => (
-        <TouchableOpacity
-          key={student.id}
-          style={styles.studentCard}
-          onPress={() => setStudentDetails(student)}
-        >
-          {student.photo ? (
-            <Image
-              source={{ uri: student.photo }}
-              style={styles.studentPhoto}
-            />
-          ) : (
-            <View style={styles.studentPlaceholder}>
-              <Text style={styles.studentInitial}>
-                {student.name.charAt(0).toUpperCase()}
-              </Text>
-            </View>
-          )}
-
-          <View style={styles.studentInfo}>
-            <Text style={styles.studentName}>
-              {student.name}
-            </Text>
-
-            <Text style={styles.studentDetail}>
-              {student.phone || 'Телефон не указан'}
-            </Text>
-
-            <Text style={styles.studentDetail}>
-              {student.group || 'Группа не указана'}
-            </Text>
-          </View>
-
-          <Text style={styles.homeLinkArrow}>›</Text>
-        </TouchableOpacity>
-      ))}
-
-      {students.length === 0 && (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyIcon}>♙</Text>
-          <Text style={styles.emptyTitle}>
-            Учеников пока нет
-          </Text>
-          <Text style={styles.emptyHint}>
-            Добавьте первого ученика.
-          </Text>
-        </View>
-      )}
-
-      <TouchableOpacity
-        style={styles.primaryButton}
-        onPress={openStudentForm}
-      >
-        <Text style={styles.primaryButtonText}>
-          ＋ Добавить ученика
-        </Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  // Корзина
-  const renderTrash = () => (
-    <View style={styles.content}>
-      <View style={styles.sectionRow}>
-        <Text style={styles.sectionTitle}>Корзина</Text>
-        <Text style={styles.countText}>
-          {trash.length} чел.
-        </Text>
-      </View>
-
-      <View style={styles.trashInfo}>
+      <View style={styles.formCard}>
         <Text style={styles.trashInfoTitle}>
-          Хранение удалённых учеников
+          Резервное копирование
         </Text>
-        <Text style={styles.trashInfoText}>
-          Карточки автоматически удаляются через 180 дней.
-          До этого момента их можно восстановить.
+
+        <Text style={styles.mutedParagraph}>
+          В копию входят ученики, корзина, календарь,
+          рабочее время, касса и расходы.
         </Text>
+
+        <TouchableOpacity
+          style={styles.primaryButton}
+          onPress={createBackup}
+        >
+          <Text style={styles.primaryButtonText}>
+            Сохранить резервную копию
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.secondaryButton}
+          onPress={restoreBackup}
+        >
+          <Text style={styles.secondaryButtonText}>
+            Восстановить из копии
+          </Text>
+        </TouchableOpacity>
       </View>
-
-      {sortedTrash.map(student => {
-        const daysLeft = Math.max(
-          0,
-          Math.ceil(
-            (TRASH_MS - (Date.now() - student.deletedAt)) /
-            (24 * 60 * 60 * 1000)
-          )
-        );
-
-        return (
-          <View key={student.id} style={styles.trashCard}>
-            <View style={styles.trashStudentInfo}>
-              <Text style={styles.studentName}>
-                {student.name}
-              </Text>
-
-              <Text style={styles.studentDetail}>
-                {student.phone || 'Телефон не указан'}
-              </Text>
-
-              <Text style={styles.trashDays}>
-                Осталось дней: {daysLeft}
-              </Text>
-            </View>
-
-            <View style={styles.trashActions}>
-              <TouchableOpacity
-                style={styles.restoreButton}
-                onPress={() => restoreStudent(student)}
-              >
-                <Text style={styles.restoreButtonText}>
-                  ↶
-                </Text>
-                <Text style={styles.restoreLabel}>
-                  Вернуть
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.permanentButton}
-                onPress={() => permanentlyDeleteStudent(student)}
-              >
-                <Text style={styles.permanentButtonText}>
-                  ✕
-                </Text>
-                <Text style={styles.permanentLabel}>
-                  Удалить
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        );
-      })}
-
-      {trash.length === 0 && (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyIcon}>♧</Text>
-          <Text style={styles.emptyTitle}>
-            Корзина пуста
-          </Text>
-          <Text style={styles.emptyHint}>
-            Удалённые ученики будут появляться здесь.
-          </Text>
-        </View>
-      )}
-
-      {trash.length > 0 && (
-        <TouchableOpacity
-          style={styles.clearTrashButton}
-          onPress={clearTrash}
-        >
-          <Text style={styles.clearTrashText}>
-            Очистить всю корзину
-          </Text>
-        </TouchableOpacity>
-      )}
-    </View>
-  );
-
-  const renderInstructors = () => (
-    <View style={styles.content}>
-      <Text style={styles.sectionTitle}>Инструкторы</Text>
-
-      <Text style={styles.mutedParagraph}>
-        Инструкторы добавляются при создании занятия.
-        После добавления занятия имя появится в списке фильтров календаря.
-      </Text>
-
-      {instructors.map(name => (
-        <TouchableOpacity
-          key={name}
-          style={styles.homeLink}
-          onPress={() => {
-            setInstructorFilter(name);
-            setScreen('Календарь занятий');
-          }}
-        >
-          <Text style={styles.homeLinkText}>{name}</Text>
-          <Text style={styles.homeLinkArrow}>›</Text>
-        </TouchableOpacity>
-      ))}
     </View>
   );
 
@@ -1336,52 +936,42 @@ export default function App() {
               {studentPhoto ? (
                 <Image
                   source={{ uri: studentPhoto }}
-                  style={styles.photoPreview}
+                  style={styles.studentPhotoPreview}
+                  resizeMode="contain"
                 />
               ) : (
-                <>
-                  <Text style={styles.photoPlus}>＋</Text>
-                  <Text style={styles.photoText}>
-                    Добавить фотографию
-                  </Text>
-                </>
+                <Text style={styles.photoPickerText}>
+                  ＋ Добавить фотографию
+                </Text>
               )}
             </TouchableOpacity>
 
-            {studentPhoto && (
-              <TouchableOpacity
-                style={styles.removePhotoButton}
-                onPress={() => setStudentPhoto(null)}
-              >
-                <Text style={styles.removePhotoText}>
-                  Удалить фотографию
-                </Text>
-              </TouchableOpacity>
-            )}
-
+            <Text style={styles.fieldLabel}>ФИО</Text>
             <TextInput
               style={styles.input}
-              placeholder="ФИО ученика"
-              placeholderTextColor={C.muted}
               value={studentName}
               onChangeText={setStudentName}
+              placeholder="Фамилия Имя Отчество"
+              placeholderTextColor={C.muted}
             />
 
+            <Text style={styles.fieldLabel}>Телефон</Text>
             <TextInput
               style={styles.input}
-              placeholder="Телефон"
-              placeholderTextColor={C.muted}
-              keyboardType="phone-pad"
               value={studentPhone}
               onChangeText={setStudentPhone}
+              keyboardType="phone-pad"
+              placeholder="+7..."
+              placeholderTextColor={C.muted}
             />
 
+            <Text style={styles.fieldLabel}>Группа</Text>
             <TextInput
               style={styles.input}
-              placeholder="Группа"
-              placeholderTextColor={C.muted}
               value={studentGroup}
               onChangeText={setStudentGroup}
+              placeholder="Номер или название группы"
+              placeholderTextColor={C.muted}
             />
 
             <TouchableOpacity
@@ -1394,10 +984,12 @@ export default function App() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.cancelButton}
+              style={styles.secondaryButton}
               onPress={() => setStudentModal(false)}
             >
-              <Text style={styles.cancelText}>Отмена</Text>
+              <Text style={styles.secondaryButtonText}>
+                Отмена
+              </Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -1405,7 +997,63 @@ export default function App() {
     </Modal>
   );
 
-  // Форма занятия
+  // Выбор ученика для записи на занятие
+  const renderStudentChoice = () => (
+    <Modal
+      visible={studentChoice}
+      transparent
+      animationType="slide"
+      onRequestClose={() => setStudentChoice(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>
+            Выбрать ученика
+          </Text>
+
+          <TextInput
+            style={styles.input}
+            value={studentSearch}
+            onChangeText={setStudentSearch}
+            placeholder="Поиск по ФИО"
+            placeholderTextColor={C.muted}
+          />
+
+          <ScrollView style={{ maxHeight: 350 }}>
+            {filteredStudents.map(student => (
+              <TouchableOpacity
+                key={student.id}
+                style={styles.homeLink}
+                onPress={() => assignStudent(student)}
+              >
+                <Text style={styles.homeLinkText}>
+                  {student.name}
+                </Text>
+                <Text style={styles.homeLinkArrow}>›</Text>
+              </TouchableOpacity>
+            ))}
+
+            {filteredStudents.length === 0 && (
+              <Text style={styles.mutedParagraph}>
+                Ученики не найдены.
+              </Text>
+            )}
+          </ScrollView>
+
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={() => setStudentChoice(false)}
+          >
+            <Text style={styles.secondaryButtonText}>
+              Закрыть
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  // Форма создания и редактирования слота
   const renderSlotModal = () => (
     <Modal
       visible={slotModal}
@@ -1419,31 +1067,20 @@ export default function App() {
       >
         <View style={styles.modalCard}>
           <Text style={styles.modalTitle}>
-            {editingSlot
-              ? 'Редактировать занятие'
-              : 'Создать слот'}
+            {editingSlot ? 'Изменить занятие' : 'Новый слот'}
           </Text>
 
           <Text style={styles.fieldLabel}>Время начала</Text>
-
           <TextInput
             style={styles.input}
             value={slotTime}
             onChangeText={setSlotTime}
             placeholder="09:00"
-            placeholderTextColor={C.muted}
             keyboardType="numbers-and-punctuation"
-            maxLength={5}
+            placeholderTextColor={C.muted}
           />
 
-          <View style={styles.durationBox}>
-            <Text style={styles.durationText}>
-              Продолжительность фиксирована: 1 час 30 минут
-            </Text>
-          </View>
-
           <Text style={styles.fieldLabel}>Инструктор</Text>
-
           <TextInput
             style={styles.input}
             value={slotInstructor}
@@ -1453,14 +1090,12 @@ export default function App() {
           />
 
           <Text style={styles.fieldLabel}>Комментарий</Text>
-
           <TextInput
-            style={[styles.input, styles.commentInput]}
+            style={styles.input}
             value={slotComment}
             onChangeText={setSlotComment}
             placeholder="Дополнительная информация"
             placeholderTextColor={C.muted}
-            multiline
           />
 
           <TouchableOpacity
@@ -1468,123 +1103,52 @@ export default function App() {
             onPress={saveSlot}
           >
             <Text style={styles.primaryButtonText}>
-              Сохранить занятие
+              Сохранить слот
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.cancelButton}
+            style={styles.secondaryButton}
             onPress={() => setSlotModal(false)}
           >
-            <Text style={styles.cancelText}>Отмена</Text>
+            <Text style={styles.secondaryButtonText}>
+              Отмена
+            </Text>
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
     </Modal>
   );
 
-  // Выбор ученика
-  const renderStudentChoice = () => (
-    <Modal
-      visible={studentChoice}
-      transparent
-      animationType="slide"
-      onRequestClose={() => setStudentChoice(false)}
-    >
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalCard}>
-          <Text style={styles.modalTitle}>
-            Записать ученика
-          </Text>
-
-          {!schedulePublished ? (
-            <Text style={styles.mutedParagraph}>
-              Сначала опубликуйте расписание.
-            </Text>
-          ) : (
-            <>
-              <TextInput
-                style={styles.input}
-                value={studentSearch}
-                onChangeText={setStudentSearch}
-                placeholder="Поиск ученика"
-                placeholderTextColor={C.muted}
-              />
-
-              <ScrollView style={{ maxHeight: 280 }}>
-                {filteredStudents.map(student => (
-                  <TouchableOpacity
-                    key={student.id}
-                    style={styles.choiceItem}
-                    onPress={() => chooseStudentForSlot(student)}
-                  >
-                    <Text style={styles.choiceName}>
-                      {student.name}
-                    </Text>
-                    <Text style={styles.homeLinkArrow}>›</Text>
-                  </TouchableOpacity>
-                ))}
-
-                {filteredStudents.length === 0 && (
-                  <Text style={styles.mutedParagraph}>
-                    Ученики не найдены.
-                  </Text>
-                )}
-              </ScrollView>
-            </>
-          )}
-
-          <TouchableOpacity
-            style={styles.cancelButton}
-            onPress={() => {
-              setStudentChoice(false);
-              setStudentSearch('');
-            }}
-          >
-            <Text style={styles.cancelText}>Закрыть</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-
+  // Рабочее время
   const renderWorkModal = () => (
     <Modal
       visible={workModal}
       transparent
-      animationType="slide"
+      animationType="fade"
       onRequestClose={() => setWorkModal(false)}
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalCard}>
           <Text style={styles.modalTitle}>Рабочее время</Text>
 
-          <Text style={styles.fieldLabel}>Начало дня</Text>
-
+          <Text style={styles.fieldLabel}>Начало</Text>
           <TextInput
             style={styles.input}
             value={workStart}
             onChangeText={setWorkStart}
             placeholder="08:00"
             placeholderTextColor={C.muted}
-            maxLength={5}
           />
 
-          <Text style={styles.fieldLabel}>Окончание дня</Text>
-
+          <Text style={styles.fieldLabel}>Окончание</Text>
           <TextInput
             style={styles.input}
             value={workEnd}
             onChangeText={setWorkEnd}
             placeholder="20:00"
             placeholderTextColor={C.muted}
-            maxLength={5}
           />
-
-          <Text style={styles.mutedParagraph}>
-            Рабочее время является ориентиром.
-            Автоматического создания слотов нет.
-          </Text>
 
           <TouchableOpacity
             style={styles.primaryButton}
@@ -1596,53 +1160,633 @@ export default function App() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.cancelButton}
+            style={styles.secondaryButton}
             onPress={() => setWorkModal(false)}
           >
-            <Text style={styles.cancelText}>Отмена</Text>
+            <Text style={styles.secondaryButtonText}>
+              Отмена
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
     </Modal>
   );
 
-  // Подробности ученика
+  // Шапка
+  const renderHeader = () => (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.headerSide}
+        onPress={() => setMenuOpen(true)}
+      >
+        <Text style={styles.menuIcon}>☰</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity onPress={() => changeScreen('Главная')}>
+        <Text style={styles.brand}>ФОРМУЛА</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.headerSide}
+        onPress={() => {
+          if (screen === 'Ученики') {
+            openStudentForm();
+          } else if (screen === 'Календарь занятий') {
+            openNewSlot();
+          }
+        }}
+      >
+        <Text style={styles.plusIcon}>＋</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  // Главная
+  const renderHome = () => (
+    <View style={styles.content}>
+      <View style={styles.welcomeCard}>
+        <Text style={styles.welcomeOverline}>АВТОШКОЛА</Text>
+        <Text style={styles.welcomeTitle}>
+          Добро пожаловать!
+        </Text>
+        <Text style={styles.welcomeText}>
+          Система управления автошколой «Формула»
+        </Text>
+      </View>
+
+      <View style={styles.dashboard}>
+        <TouchableOpacity
+          style={styles.dashboardCard}
+          onPress={() => changeScreen('Ученики')}
+        >
+          <Text style={styles.dashboardNumber}>
+            {students.length}
+          </Text>
+          <Text style={styles.dashboardLabel}>Ученики</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.dashboardCard}
+          onPress={() => changeScreen('Календарь занятий')}
+        >
+          <Text style={styles.dashboardNumber}>
+            {slots.length}
+          </Text>
+          <Text style={styles.dashboardLabel}>Слоты</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.dashboardCard}
+          onPress={() => changeScreen('Инструкторы')}
+        >
+          <Text style={styles.dashboardNumber}>
+            {instructors.length}
+          </Text>
+          <Text style={styles.dashboardLabel}>Инструкторы</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.dashboardCard}
+          onPress={() => changeScreen('Отчёты')}
+        >
+          <Text style={styles.dashboardNumber}>
+            {transactions.length}
+          </Text>
+          <Text style={styles.dashboardLabel}>Операции кассы</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity
+        style={styles.homeLink}
+        onPress={() => changeScreen('Календарь занятий')}
+      >
+        <Text style={styles.homeLinkText}>
+          Открыть календарь занятий
+        </Text>
+        <Text style={styles.homeLinkArrow}>›</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.homeLink}
+        onPress={() => changeScreen('Ученики')}
+      >
+        <Text style={styles.homeLinkText}>
+          Перейти к ученикам
+        </Text>
+        <Text style={styles.homeLinkArrow}>›</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  // Список учеников
+  const renderStudents = () => (
+    <View style={styles.content}>
+      <View style={styles.sectionRow}>
+        <Text style={styles.sectionTitle}>Ученики</Text>
+        <Text style={styles.countText}>{students.length}</Text>
+      </View>
+
+      <TextInput
+        style={styles.input}
+        value={studentSearch}
+        onChangeText={setStudentSearch}
+        placeholder="Поиск ученика"
+        placeholderTextColor={C.muted}
+      />
+
+      <TouchableOpacity
+        style={styles.primaryButton}
+        onPress={openStudentForm}
+      >
+        <Text style={styles.primaryButtonText}>
+          ＋ Добавить ученика
+        </Text>
+      </TouchableOpacity>
+
+      {sortedStudents.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyIcon}>♙</Text>
+          <Text style={styles.emptyTitle}>
+            Учеников пока нет
+          </Text>
+          <Text style={styles.emptyHint}>
+            Нажмите «Добавить ученика», чтобы создать первую карточку.
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.studentGrid}>
+          {filteredStudents.map(student => (
+            <TouchableOpacity
+              key={student.id}
+              style={styles.studentCard}
+              onPress={() => setStudentDetails(student)}
+            >
+              {student.photo ? (
+                <Image
+                  source={{ uri: student.photo }}
+                  style={styles.studentCardPhoto}
+                  resizeMode="contain"
+                />
+              ) : (
+                <View style={styles.studentCardPhotoPlaceholder}>
+                  <Text style={styles.studentCardPhotoText}>♙</Text>
+                </View>
+              )}
+
+              <Text style={styles.studentName} numberOfLines={2}>
+                {student.name}
+              </Text>
+
+              {!!student.phone && (
+                <Text style={styles.studentDetail}>
+                  {student.phone}
+                </Text>
+              )}
+
+              {!!student.group && (
+                <Text style={styles.studentDetail}>
+                  Группа: {student.group}
+                </Text>
+              )}
+
+              <TouchableOpacity
+                style={styles.deleteStudentButton}
+                onPress={() => moveStudentToTrash(student)}
+              >
+                <Text style={styles.deleteStudentText}>
+                  В корзину
+                </Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  // Корзина
+  const renderTrash = () => (
+    <View style={styles.content}>
+      <Text style={styles.sectionTitle}>Корзина</Text>
+
+      <View style={styles.trashInfo}>
+        <Text style={styles.trashInfoTitle}>
+          Хранение — 180 дней
+        </Text>
+        <Text style={styles.trashInfoText}>
+          Удалённые ученики могут быть восстановлены.
+        </Text>
+      </View>
+
+      {sortedTrash.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyIcon}>♲</Text>
+          <Text style={styles.emptyTitle}>
+            Корзина пуста
+          </Text>
+          <Text style={styles.emptyHint}>
+            Здесь будут отображаться удалённые ученики.
+          </Text>
+        </View>
+      ) : (
+        sortedTrash.map(student => (
+          <View key={student.id} style={styles.trashCard}>
+            <View style={styles.trashStudentInfo}>
+              <Text style={styles.studentName}>
+                {student.name}
+              </Text>
+              <Text style={styles.studentDetail}>
+                Удалён: {new Date(student.deletedAt).toLocaleDateString('ru-RU')}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.restoreButton}
+              onPress={() => restoreStudent(student)}
+            >
+              <Text style={styles.restoreButtonText}>
+                Вернуть
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.deleteStudentButton}
+              onPress={() => deleteStudentForever(student)}
+            >
+              <Text style={styles.deleteStudentText}>
+                Удалить
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ))
+      )}
+
+      {sortedTrash.length > 0 && (
+        <TouchableOpacity
+          style={styles.clearTrashButton}
+          onPress={clearTrash}
+        >
+          <Text style={styles.clearTrashText}>
+            Очистить всю корзину
+          </Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+
+  // Карточка занятия
+  const renderSlotCard = slot => {
+    const status = STATUS[slot.status] || STATUS.free;
+    const studentName = studentNameOf(slot.studentId);
+
+    return (
+      <View key={slot.id} style={styles.slotCard}>
+        <View style={[
+          styles.slotStatusBar,
+          { backgroundColor: status.color }
+        ]} />
+
+        <TouchableOpacity
+          style={styles.slotCardMain}
+          onPress={() => openEditSlot(slot)}
+        >
+          <Text style={styles.slotTime}>
+            {timeOf(slot.start)}
+          </Text>
+
+          <Text style={styles.slotDuration}>
+            1,5 часа
+          </Text>
+
+          <Text style={styles.slotStatus}>
+            {status.title}
+          </Text>
+
+          {!!slot.instructor && (
+            <Text style={styles.slotInstructor}>
+              {slot.instructor}
+            </Text>
+          )}
+
+          {!!studentName && (
+            <Text style={styles.slotStudent}>
+              {studentName}
+            </Text>
+          )}
+
+          {!!slot.comment && (
+            <Text style={styles.slotComment}>
+              {slot.comment}
+            </Text>
+          )}
+        </TouchableOpacity>
+
+        {slot.status === 'free' && (
+          <TouchableOpacity
+            style={styles.slotAction}
+            onPress={() => openStudentChoice(slot)}
+          >
+            <Text style={styles.slotActionText}>
+              Записать ученика
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {slot.status === 'booked' && (
+          <>
+            <TouchableOpacity
+              style={styles.slotAction}
+              onPress={() => changeSlotStatus(slot, 'done')}
+            >
+              <Text style={styles.slotActionText}>
+                Отметить проведённым
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.slotAction}
+              onPress={() => clearStudentFromSlot(slot)}
+            >
+              <Text style={styles.slotActionText}>
+                Снять ученика
+              </Text>
+            </TouchableOpacity>
+          </>
+        )}
+
+        {slot.status === 'done' && (
+          <TouchableOpacity
+            style={styles.slotAction}
+            onPress={() => changeSlotStatus(slot, 'прогул')}
+          >
+            <Text style={styles.slotActionText}>
+              Отметить прогул
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {slot.status === 'прогул' && (
+          <TouchableOpacity
+            style={styles.slotAction}
+            onPress={() => changeSlotStatus(slot, 'done')}
+          >
+            <Text style={styles.slotActionText}>
+              Вернуть проведённое
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          style={styles.slotDelete}
+          onPress={() => deleteSlot(slot)}
+        >
+          <Text style={styles.slotDeleteText}>Удалить слот</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  // Календарь занятий
+  const renderCalendar = () => (
+    <View style={styles.content}>
+      <View style={styles.sectionRow}>
+        <Text style={styles.sectionTitle}>Календарь</Text>
+
+        <TouchableOpacity
+          style={styles.monthButton}
+          onPress={() => setMonthOpen(prev => !prev)}
+        >
+          <Text style={styles.monthButtonText}>
+            {MONTHS[monthDate.getMonth()]} {monthDate.getFullYear()}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {monthOpen && (
+        <View style={styles.monthPanel}>
+          <View style={styles.monthNavigation}>
+            <TouchableOpacity
+              onPress={() => setMonthDate(new Date(
+                monthDate.getFullYear(),
+                monthDate.getMonth() - 1,
+                1
+              ))}
+            >
+              <Text style={styles.monthArrow}>‹</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.monthTitle}>
+              {MONTHS[monthDate.getMonth()]} {monthDate.getFullYear()}
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => setMonthDate(new Date(
+                monthDate.getFullYear(),
+                monthDate.getMonth() + 1,
+                1
+              ))}
+            >
+              <Text style={styles.monthArrow}>›</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.calendarGrid}>
+            {WEEK.map(day => (
+              <Text key={day} style={styles.weekDay}>
+                {day}
+              </Text>
+            ))}
+
+            {monthCells.map((day, index) => {
+              if (!day) {
+                return <View key={`empty-${index}`} style={styles.calendarCell} />;
+              }
+
+              const date = keyOf(new Date(
+                monthDate.getFullYear(),
+                monthDate.getMonth(),
+                day
+              ));
+
+              const hasSlots = slots.some(s => s.date === date);
+
+              return (
+                <TouchableOpacity
+                  key={date}
+                  style={[
+                    styles.calendarCell,
+                    selectedDate === date && styles.calendarCellSelected
+                  ]}
+                  onPress={() => {
+                    setSelectedDate(date);
+                    setMonthOpen(false);
+                  }}
+                >
+                  <Text style={[
+                    styles.calendarDay,
+                    selectedDate === date && styles.calendarDaySelected
+                  ]}>
+                    {day}
+                  </Text>
+
+                  {hasSlots && <View style={styles.calendarDot} />}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      <Text style={styles.selectedDate}>
+        {selectedDateLabel}
+      </Text>
+
+      <View style={styles.filterRow}>
+        <TouchableOpacity
+          style={[
+            styles.filterChip,
+            instructorFilter === 'Все' && styles.filterChipActive
+          ]}
+          onPress={() => setInstructorFilter('Все')}
+        >
+          <Text style={styles.filterChipText}>Все</Text>
+        </TouchableOpacity>
+
+        {instructors.map(name => (
+          <TouchableOpacity
+            key={name}
+            style={[
+              styles.filterChip,
+              instructorFilter === name && styles.filterChipActive
+            ]}
+            onPress={() => setInstructorFilter(name)}
+          >
+            <Text style={styles.filterChipText}>{name}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <View style={styles.publishRow}>
+        <Text style={styles.publishLabel}>
+          {schedulePublished ? 'Расписание опубликовано' : 'Режим редактирования'}
+        </Text>
+
+        <TouchableOpacity
+          style={[
+            styles.publishButton,
+            schedulePublished && styles.publishButtonActive
+          ]}
+          onPress={togglePublish}
+        >
+          <Text style={styles.publishButtonText}>
+            {schedulePublished ? 'Снять публикацию' : 'Опубликовать'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {daySlots.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyIcon}>▦</Text>
+          <Text style={styles.emptyTitle}>
+            Занятий пока нет
+          </Text>
+          <Text style={styles.emptyHint}>
+            Добавьте свободное время вручную. Каждый слот длится 1,5 часа.
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.slotsGrid}>
+          {daySlots.map(renderSlotCard)}
+        </View>
+      )}
+
+      <TouchableOpacity
+        style={styles.primaryButton}
+        onPress={openNewSlot}
+      >
+        <Text style={styles.primaryButtonText}>
+          ＋ Добавить слот
+        </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.secondaryButton}
+        onPress={() => setWorkModal(true)}
+      >
+        <Text style={styles.secondaryButtonText}>
+          ⚙ Рабочее время
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderInstructors = () => (
+    <View style={styles.content}>
+      <Text style={styles.sectionTitle}>Инструкторы</Text>
+
+      <Text style={styles.mutedParagraph}>
+        Инструкторы добавляются при создании занятия.
+        После добавления занятия имя появится в списке фильтров календаря.
+      </Text>
+
+      {instructors.map(name => (
+        <TouchableOpacity
+          key={name}
+          style={styles.homeLink}
+          onPress={() => {
+            setInstructorFilter(name);
+            setScreen('Календарь занятий');
+          }}
+        >
+          <Text style={styles.homeLinkText}>{name}</Text>
+          <Text style={styles.homeLinkArrow}>›</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+
+  // Детальная карточка ученика
   const renderStudentDetails = () => (
     <Modal
       visible={!!studentDetails}
       transparent
-      animationType="fade"
+      animationType="slide"
       onRequestClose={() => setStudentDetails(null)}
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalCard}>
           {studentDetails && (
             <>
-              <Text style={styles.modalTitle}>
-                {studentDetails.name}
-              </Text>
-
               {studentDetails.photo ? (
                 <Image
                   source={{ uri: studentDetails.photo }}
                   style={styles.detailsPhoto}
+                  resizeMode="contain"
                 />
               ) : null}
 
-              <Text style={styles.mutedParagraph}>
-                Телефон: {studentDetails.phone || 'не указан'}
+              <Text style={styles.modalTitle}>
+                {studentDetails.name}
               </Text>
 
-              <Text style={styles.mutedParagraph}>
-                Группа: {studentDetails.group || 'не указана'}
-              </Text>
+              {!!studentDetails.phone && (
+                <Text style={styles.studentDetail}>
+                  Телефон: {studentDetails.phone}
+                </Text>
+              )}
+
+              {!!studentDetails.group && (
+                <Text style={styles.studentDetail}>
+                  Группа: {studentDetails.group}
+                </Text>
+              )}
 
               <TouchableOpacity
                 style={styles.primaryButton}
                 onPress={() => openEditStudent(studentDetails)}
               >
                 <Text style={styles.primaryButtonText}>
-                  ✎ Редактировать карточку
+                  Редактировать
                 </Text>
               </TouchableOpacity>
 
@@ -1691,13 +1835,19 @@ export default function App() {
         {screen === 'Ученики' && renderStudents()}
         {screen === 'Корзина' && renderTrash()}
         {screen === 'Инструкторы' && renderInstructors()}
+        {screen === 'Касса' && renderFinance('income')}
+        {screen === 'Расходы' && renderFinance('expense')}
+        {screen === 'Настройки' && renderSettings()}
 
         {![
           'Главная',
           'Календарь занятий',
           'Ученики',
           'Корзина',
-          'Инструкторы'
+          'Инструкторы',
+          'Касса',
+          'Расходы',
+          'Настройки'
         ].includes(screen) && renderOther()}
       </ScrollView>
 
@@ -1789,44 +1939,44 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    marginBottom: 22
+    gap: 10,
+    marginBottom: 16
   },
 
   dashboardCard: {
-    width: '48.5%',
+    width: '48%',
     minHeight: 105,
     backgroundColor: C.panel,
     borderRadius: 14,
-    padding: 17,
-    marginBottom: 10
+    padding: 16,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: C.line
   },
 
   dashboardNumber: {
     color: C.yellow,
-    fontSize: 27,
+    fontSize: 28,
     fontWeight: '900'
   },
 
   dashboardLabel: {
     color: C.muted,
     fontSize: 13,
-    marginTop: 6
-  },
-
-  sectionTitle: {
-    color: C.white,
-    fontSize: 20,
-    fontWeight: '900'
+    marginTop: 5
   },
 
   homeLink: {
+    minHeight: 52,
     backgroundColor: C.panel,
     borderRadius: 12,
-    padding: 16,
-    marginTop: 9,
+    paddingHorizontal: 15,
+    marginBottom: 9,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center'
+    borderWidth: 1,
+    borderColor: C.line
   },
 
   homeLinkText: {
@@ -1837,312 +1987,134 @@ const styles = StyleSheet.create({
 
   homeLinkArrow: {
     color: C.yellow,
-    fontSize: 23
+    fontSize: 25
+  },
+
+  sectionTitle: {
+    color: C.white,
+    fontSize: 21,
+    fontWeight: '900'
   },
 
   sectionRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 13,
-    marginTop: 13
+    marginBottom: 14
   },
 
   countText: {
-    color: C.muted,
-    fontSize: 12
-  },
-
-  calendarToolbar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 13
-  },
-
-  calendarButton: {
-    backgroundColor: C.panel,
-    padding: 12,
-    borderRadius: 10
-  },
-
-  calendarButtonText: {
     color: C.yellow,
+    fontWeight: '900',
+    fontSize: 16
+  },
+
+  fieldLabel: {
+    color: C.muted,
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 12,
+    marginBottom: 6
+  },
+
+  input: {
+    minHeight: 47,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 10,
+    backgroundColor: C.panel2,
+    color: C.white,
+    paddingHorizontal: 13,
+    fontSize: 14,
+    marginBottom: 8
+  },
+
+  primaryButton: {
+    minHeight: 48,
+    backgroundColor: C.yellow,
+    borderRadius: 11,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    marginTop: 12
+  },
+
+  primaryButtonText: {
+    color: '#111820',
+    fontSize: 14,
+    fontWeight: '900'
+  },
+
+  secondaryButton: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 11,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    marginTop: 9
+  },
+
+  secondaryButtonText: {
+    color: C.white,
     fontSize: 14,
     fontWeight: '800'
   },
 
-  todayButton: {
-    backgroundColor: C.panel2,
-    padding: 12,
-    borderRadius: 10
-  },
-
-  todayText: {
-    color: C.white,
-    fontSize: 12,
-    fontWeight: '800'
-  },
-
-  dateHeading: {
-    color: C.white,
-    fontSize: 21,
-    fontWeight: '900',
-    marginBottom: 13
-  },
-
-  monthPanel: {
-    backgroundColor: C.panel,
-    borderRadius: 15,
-    padding: 12,
-    marginBottom: 14
-  },
-
-  monthHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  mutedParagraph: {
+    color: C.muted,
+    fontSize: 13,
+    lineHeight: 20,
+    marginTop: 9,
     marginBottom: 12
   },
 
-  monthArrow: {
-    color: C.yellow,
-    fontSize: 30,
-    paddingHorizontal: 12
-  },
-
-  monthTitle: {
-    color: C.white,
-    fontSize: 16,
-    fontWeight: '900'
-  },
-
-  weekRow: {
-    flexDirection: 'row',
-    marginBottom: 6
-  },
-
-  weekDay: {
-    width: '14.28%',
-    color: C.muted,
-    textAlign: 'center',
-    fontSize: 11
-  },
-
-  daysGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap'
-  },
-
-  dayCell: {
-    width: '14.28%',
-    height: 39,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 9,
-    marginBottom: 2
-  },
-
-  dayActive: {
-    backgroundColor: C.yellow
-  },
-
-  dayText: {
-    color: C.white,
-    fontSize: 13,
-    fontWeight: '700'
-  },
-
-  dayActiveText: {
-    color: C.bg,
-    fontWeight: '900'
-  },
-
-  dayDot: {
-    position: 'absolute',
-    bottom: 3,
-    width: 4,
-    height: 4,
-    borderRadius: 3,
-    backgroundColor: C.yellow
-  },
-
-  publicationRow: {
+  formCard: {
     backgroundColor: C.panel,
-    borderRadius: 13,
-    padding: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 14,
+    padding: 14,
+    marginTop: 12
   },
 
-  publicationTitle: {
-    color: C.white,
-    fontSize: 13,
-    fontWeight: '800'
-  },
-
-  publicationHint: {
-    color: C.muted,
-    fontSize: 10,
-    marginTop: 5
-  },
-
-  publishButton: {
-    backgroundColor: C.yellow,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 9,
-    marginLeft: 8
-  },
-
-  publishedButton: {
-    backgroundColor: C.green
-  },
-
-  publishButtonText: {
-    color: C.bg,
-    fontSize: 11,
-    fontWeight: '900'
-  },
-
-  filterScroll: {
-    marginBottom: 12,
-    flexGrow: 0
-  },
-
-  filterChip: {
+  trashInfo: {
     backgroundColor: C.panel,
-    paddingVertical: 9,
-    paddingHorizontal: 13,
-    borderRadius: 18,
-    marginRight: 7
-  },
-
-  filterChipActive: {
-    backgroundColor: C.yellow
-  },
-
-  filterText: {
-    color: C.muted,
-    fontSize: 12,
-    fontWeight: '700'
-  },
-
-  filterTextActive: {
-    color: C.bg
-  },
-
-  legend: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    backgroundColor: C.panel,
+    borderWidth: 1,
+    borderColor: C.line,
     borderRadius: 12,
-    padding: 12,
-    marginBottom: 8
+    padding: 13,
+    marginTop: 12,
+    marginBottom: 12
   },
 
-  legendItem: {
-    width: '47%',
-    flexDirection: 'row',
-    alignItems: 'center'
-  },
-
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    marginRight: 7
-  },
-
-  legendText: {
-    color: C.muted,
-    fontSize: 10
-  },
-
-  slotsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between'
-  },
-
-  slotCard: {
-    width: '48.5%',
-    minHeight: 164,
-    backgroundColor: C.panel,
-    borderWidth: 1.5,
-    borderRadius: 13,
-    padding: 12,
-    marginBottom: 11,
-    overflow: 'hidden'
-  },
-
-  slotStripe: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 4
-  },
-
-  slotTime: {
+  trashInfoTitle: {
     color: C.white,
-    fontSize: 25,
+    fontSize: 15,
     fontWeight: '900'
   },
 
-  slotEnd: {
+  trashInfoText: {
     color: C.muted,
-    fontSize: 11,
-    marginTop: 2
-  },
-
-  slotStatus: {
-    fontSize: 11,
-    fontWeight: '900',
-    marginTop: 10
-  },
-
-  slotPupil: {
-    color: C.white,
     fontSize: 12,
-    fontWeight: '800',
-    marginTop: 6
-  },
-
-  slotInstructor: {
-    color: C.muted,
-    fontSize: 10,
-    marginTop: 6
-  },
-
-  slotComment: {
-    color: C.muted,
-    fontSize: 10,
     marginTop: 5
-  },
-
-  slotLength: {
-    color: C.muted,
-    fontSize: 10,
-    marginTop: 'auto',
-    paddingTop: 8
   },
 
   emptyBox: {
     backgroundColor: C.panel,
-    borderRadius: 15,
-    padding: 25,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: C.line,
+    padding: 24,
     alignItems: 'center',
-    marginVertical: 12
+    marginTop: 14
   },
 
   emptyIcon: {
     color: C.yellow,
-    fontSize: 37,
-    marginBottom: 9
+    fontSize: 34,
+    marginBottom: 8
   },
 
   emptyTitle: {
@@ -2155,254 +2127,389 @@ const styles = StyleSheet.create({
   emptyHint: {
     color: C.muted,
     fontSize: 12,
+    lineHeight: 18,
     textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 18
+    marginTop: 7
   },
 
-  primaryButton: {
-    backgroundColor: C.yellow,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 13
-  },
-
-  primaryButtonText: {
-    color: C.bg,
-    fontSize: 14,
-    fontWeight: '900'
-  },
-
-  secondaryButton: {
-    backgroundColor: C.panel2,
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 10
-  },
-
-  secondaryButtonText: {
-    color: C.white,
-    fontSize: 13,
-    fontWeight: '800'
+  studentGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    marginTop: 12
   },
 
   studentCard: {
+    width: '48%',
     backgroundColor: C.panel,
+    borderWidth: 1,
+    borderColor: C.line,
     borderRadius: 13,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10
+    padding: 10,
+    marginBottom: 12
   },
 
-  studentPhoto: {
-    width: 62,
-    height: 62,
-    borderRadius: 10,
-    resizeMode: 'contain'
+  studentCardPhoto: {
+    width: '100%',
+    height: 115,
+    borderRadius: 9,
+    backgroundColor: C.panel2
   },
 
-  studentPlaceholder: {
-    width: 62,
-    height: 62,
-    borderRadius: 10,
+  studentCardPhotoPlaceholder: {
+    width: '100%',
+    height: 115,
+    borderRadius: 9,
     backgroundColor: C.panel2,
-    alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    alignItems: 'center'
   },
 
-  studentInitial: {
-    color: C.yellow,
-    fontSize: 25,
-    fontWeight: '900'
-  },
-
-  studentInfo: {
-    flex: 1,
-    marginLeft: 12
+  studentCardPhotoText: {
+    color: C.muted,
+    fontSize: 36
   },
 
   studentName: {
     color: C.white,
     fontSize: 14,
-    fontWeight: '900'
+    fontWeight: '800',
+    marginTop: 8
   },
 
   studentDetail: {
     color: C.muted,
-    fontSize: 11,
+    fontSize: 12,
     marginTop: 4
   },
 
-  mutedParagraph: {
-    color: C.muted,
+  deleteStudentButton: {
+    backgroundColor: '#3A2025',
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 9,
+    alignItems: 'center',
+    marginTop: 9
+  },
+
+  deleteStudentText: {
+    color: '#FF7777',
     fontSize: 12,
-    lineHeight: 19,
-    marginVertical: 9
-  },
-
-  // Корзина
-  trashInfo: {
-    backgroundColor: C.panel2,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 13
-  },
-
-  trashInfoTitle: {
-    color: C.yellow,
-    fontSize: 13,
-    fontWeight: '900'
-  },
-
-  trashInfoText: {
-    color: C.muted,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 6
-  },
-
-  trashCard: {
-    backgroundColor: C.panel,
-    borderRadius: 13,
-    padding: 13,
-    marginBottom: 10
-  },
-
-  trashStudentInfo: {
-    marginBottom: 12
-  },
-
-  trashDays: {
-    color: C.yellow,
-    fontSize: 11,
-    marginTop: 7,
     fontWeight: '800'
   },
 
-  trashActions: {
+  trashCard: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: C.line,
-    paddingTop: 10,
-    gap: 10
+    alignItems: 'center',
+    backgroundColor: C.panel,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 9,
+    gap: 8
+  },
+
+  trashStudentInfo: {
+    flex: 1
   },
 
   restoreButton: {
-    flex: 1,
     backgroundColor: '#173A2A',
-    borderRadius: 9,
-    padding: 10,
-    alignItems: 'center'
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8
   },
 
   restoreButtonText: {
     color: C.green,
-    fontSize: 20,
-    fontWeight: '900'
-  },
-
-  restoreLabel: {
-    color: C.green,
-    fontSize: 11,
-    fontWeight: '800',
-    marginTop: 3
-  },
-
-  permanentButton: {
-    flex: 1,
-    backgroundColor: '#3A1B20',
-    borderRadius: 9,
-    padding: 10,
-    alignItems: 'center'
-  },
-
-  permanentButtonText: {
-    color: C.red,
-    fontSize: 20,
-    fontWeight: '900'
-  },
-
-  permanentLabel: {
-    color: C.red,
-    fontSize: 11,
-    fontWeight: '800',
-    marginTop: 3
+    fontSize: 12,
+    fontWeight: '800'
   },
 
   clearTrashButton: {
-    backgroundColor: '#3A1B20',
-    borderRadius: 11,
-    padding: 15,
+    backgroundColor: '#3A2025',
+    borderRadius: 10,
+    padding: 13,
     alignItems: 'center',
-    marginTop: 10
+    marginTop: 8
   },
 
   clearTrashText: {
-    color: C.red,
+    color: '#FF7777',
     fontSize: 13,
     fontWeight: '900'
   },
 
-  trashMenuItem: {
-    borderLeftWidth: 2,
-    borderLeftColor: C.red
+  monthButton: {
+    backgroundColor: C.panel,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: C.line,
+    paddingVertical: 8,
+    paddingHorizontal: 10
   },
 
-  trashMenuText: {
-    color: '#FF8B85'
+  monthButtonText: {
+    color: C.yellow,
+    fontSize: 12,
+    fontWeight: '800'
   },
 
-  deleteStudentButton: {
-    backgroundColor: '#3A1B20',
-    padding: 15,
-    borderRadius: 11,
+  monthPanel: {
+    backgroundColor: C.panel,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: C.line,
+    padding: 11,
+    marginBottom: 13
+  },
+
+  monthNavigation: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 10
-  },
-
-  deleteStudentText: {
-    color: C.red,
-    fontSize: 13,
-    fontWeight: '900'
-  },
-
-  removePhotoButton: {
-    alignItems: 'center',
-    padding: 8,
     marginBottom: 8
   },
 
-  removePhotoText: {
-    color: C.red,
+  monthArrow: {
+    color: C.yellow,
+    fontSize: 28,
+    paddingHorizontal: 9
+  },
+
+  monthTitle: {
+    color: C.white,
+    fontSize: 14,
+    fontWeight: '900'
+  },
+
+  calendarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap'
+  },
+
+  weekDay: {
+    width: '14.2857%',
+    color: C.muted,
+    textAlign: 'center',
+    fontSize: 11,
+    paddingVertical: 7
+  },
+
+  calendarCell: {
+    width: '14.2857%',
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8
+  },
+
+  calendarCellSelected: {
+    backgroundColor: C.yellow
+  },
+
+  calendarDay: {
+    color: C.white,
+    fontSize: 13,
+    fontWeight: '700'
+  },
+
+  calendarDaySelected: {
+    color: '#111820'
+  },
+
+  calendarDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 5,
+    backgroundColor: C.green,
+    marginTop: 2
+  },
+
+  selectedDate: {
+    color: C.yellow,
+    fontSize: 15,
+    fontWeight: '900',
+    marginBottom: 12
+  },
+
+  filterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginBottom: 12
+  },
+
+  filterChip: {
+    backgroundColor: C.panel,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 20,
+    paddingVertical: 7,
+    paddingHorizontal: 11
+  },
+
+  filterChipActive: {
+    backgroundColor: '#3A3218',
+    borderColor: C.yellow
+  },
+
+  filterChipText: {
+    color: C.white,
+    fontSize: 11,
+    fontWeight: '700'
+  },
+
+  publishRow: {
+    backgroundColor: C.panel,
+    borderRadius: 11,
+    padding: 11,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: C.line,
+    gap: 8
+  },
+
+  publishLabel: {
+    color: C.white,
+    fontSize: 12,
+    fontWeight: '700'
+  },
+
+  publishButton: {
+    backgroundColor: C.panel2,
+    borderRadius: 8,
+    padding: 9,
+    alignItems: 'center'
+  },
+
+  publishButtonActive: {
+    backgroundColor: '#173A2A'
+  },
+
+  publishButtonText: {
+    color: C.yellow,
     fontSize: 12,
     fontWeight: '800'
+  },
+
+  slotsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between'
+  },
+
+  slotCard: {
+    width: '48%',
+    backgroundColor: C.panel,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 12,
+    overflow: 'hidden',
+    marginBottom: 11,
+    paddingBottom: 8
+  },
+
+  slotStatusBar: {
+    height: 5,
+    width: '100%'
+  },
+
+  slotCardMain: {
+    padding: 10
+  },
+
+  slotTime: {
+    color: C.yellow,
+    fontSize: 21,
+    fontWeight: '900'
+  },
+
+  slotDuration: {
+    color: C.muted,
+    fontSize: 11,
+    marginTop: 2
+  },
+
+  slotStatus: {
+    color: C.white,
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 7
+  },
+
+  slotInstructor: {
+    color: C.muted,
+    fontSize: 11,
+    marginTop: 5
+  },
+
+  slotStudent: {
+    color: C.white,
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 6
+  },
+
+  slotComment: {
+    color: C.muted,
+    fontSize: 10,
+    marginTop: 5
+  },
+
+  slotAction: {
+    backgroundColor: C.panel2,
+    borderRadius: 7,
+    marginHorizontal: 7,
+    marginTop: 5,
+    padding: 7,
+    alignItems: 'center'
+  },
+
+  slotActionText: {
+    color: C.yellow,
+    fontSize: 10,
+    fontWeight: '800',
+    textAlign: 'center'
+  },
+
+  slotDelete: {
+    padding: 7,
+    alignItems: 'center'
+  },
+
+  slotDeleteText: {
+    color: '#FF7777',
+    fontSize: 10,
+    fontWeight: '700'
   },
 
   drawerOverlay: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: 'rgba(0,0,0,0.68)'
+    backgroundColor: 'rgba(0,0,0,0.65)'
   },
 
   drawer: {
-    width: '80%',
+    width: '78%',
     maxWidth: 330,
     backgroundColor: C.panel,
-    paddingTop: Platform.OS === 'android' ? 16 : 35,
-    paddingHorizontal: 15,
+    paddingTop: 22,
+    paddingHorizontal: 14,
     paddingBottom: 16
   },
 
-  drawerScrim: { flex: 1 },
+  drawerScrim: {
+    flex: 1
+  },
 
   drawerBrandBox: {
-    backgroundColor: C.bg,
-    borderRadius: 13,
-    padding: 18,
-    marginBottom: 15
+    paddingVertical: 18,
+    paddingHorizontal: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: C.line,
+    marginBottom: 10
   },
 
   drawerBrand: {
@@ -2415,14 +2522,15 @@ const styles = StyleSheet.create({
   drawerSub: {
     color: C.muted,
     fontSize: 12,
-    marginTop: 5
+    marginTop: 4
   },
 
   menuItem: {
-    paddingVertical: 13,
+    minHeight: 45,
+    justifyContent: 'center',
     paddingHorizontal: 12,
     borderRadius: 9,
-    marginBottom: 3
+    marginBottom: 4
   },
 
   menuActive: {
@@ -2438,22 +2546,30 @@ const styles = StyleSheet.create({
   },
 
   menuTextActive: {
-    color: C.yellow,
-    fontWeight: '900'
+    color: C.yellow
+  },
+
+  trashMenuItem: {
+    borderWidth: 1,
+    borderColor: '#5A3035'
+  },
+
+  trashMenuText: {
+    color: '#FF7777'
   },
 
   drawerFooter: {
     color: C.muted,
+    fontSize: 11,
     textAlign: 'center',
-    fontSize: 10,
     paddingTop: 12
   },
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    backgroundColor: 'rgba(0,0,0,0.78)',
     justifyContent: 'center',
-    padding: 17
+    padding: 14
   },
 
   modalScrollContent: {
@@ -2463,115 +2579,59 @@ const styles = StyleSheet.create({
 
   modalCard: {
     backgroundColor: C.panel,
-    borderRadius: 18,
-    padding: 19,
-    maxHeight: '90%'
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: C.line,
+    padding: 17,
+    maxHeight: '92%'
   },
 
   modalTitle: {
     color: C.white,
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '900',
-    marginBottom: 16
+    marginBottom: 12
   },
 
   photoPicker: {
-    height: 115,
-    backgroundColor: C.panel2,
-    borderRadius: 12,
+    minHeight: 110,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: C.line,
+    borderRadius: 11,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 13,
-    overflow: 'hidden'
+    overflow: 'hidden',
+    marginBottom: 9
   },
 
-  photoPlus: {
+  photoPickerText: {
     color: C.yellow,
-    fontSize: 30
-  },
-
-  photoText: {
-    color: C.muted,
-    fontSize: 11,
-    marginTop: 5
-  },
-
-  photoPreview: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'contain'
-  },
-
-  input: {
-    backgroundColor: C.bg,
-    borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    color: C.white,
-    fontSize: 14,
-    marginBottom: 10
-  },
-
-  fieldLabel: {
-    color: C.muted,
-    fontSize: 11,
-    fontWeight: '800',
-    marginBottom: 6
-  },
-
-  durationBox: {
-    backgroundColor: C.panel2,
-    borderRadius: 9,
-    padding: 11,
-    marginBottom: 13
-  },
-
-  durationText: {
-    color: C.yellow,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800'
   },
 
-  commentInput: {
-    minHeight: 65,
-    textAlignVertical: 'top'
+  studentPhotoPreview: {
+    width: '100%',
+    height: 160
+  },
+
+  detailsPhoto: {
+    width: '100%',
+    height: 190,
+    marginBottom: 12
   },
 
   cancelButton: {
-    padding: 13,
+    minHeight: 43,
+    justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 4
+    marginTop: 8
   },
 
   cancelText: {
     color: C.muted,
     fontSize: 13,
     fontWeight: '800'
-  },
-
-  choiceItem: {
-    backgroundColor: C.panel2,
-    borderRadius: 10,
-    padding: 14,
-    marginBottom: 8,
-    flexDirection: 'row',
-    justifyContent: 'space-between'
-  },
-
-  choiceName: {
-    color: C.white,
-    fontSize: 13,
-    fontWeight: '800'
-  },
-
-  detailsPhoto: {
-    width: '100%',
-    height: 180,
-    resizeMode: 'contain',
-    backgroundColor: C.panel2,
-    borderRadius: 12,
-    marginBottom: 12
   }
 });
