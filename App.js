@@ -33,7 +33,7 @@ const STATUS = {
   booked: { title: 'Ученик записан', color: C.yellow },
   done: { title: 'Проведено', color: C.red },
   прогул: { title: 'Прогул', color: C.blue },
-  reserved: { title: 'Резерв инструктора', color: C.gray }
+  reserved: { title: 'Зарезервирован', color: C.gray }
 };
 
 const MONTHS = [
@@ -96,6 +96,8 @@ export default function App() {
   const [slotInstructor, setSlotInstructor] = useState('');
   const [slotComment, setSlotComment] = useState('');
   const [editingSlot, setEditingSlot] = useState(null);
+  const [copyModal, setCopyModal] = useState(false);
+  const [copyTargetDate, setCopyTargetDate] = useState(keyOf(now));
 
   const [studentChoice, setStudentChoice] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
@@ -230,6 +232,21 @@ export default function App() {
     )
     .sort((a, b) => a.start - b.start),
   [slots, selectedDate, instructorFilter]);
+
+  // Сетка времени строится по рабочему интервалу с шагом 30 минут.
+  const availableTimes = useMemo(() => {
+    const start = parseTime(workStart);
+    const end = parseTime(workEnd);
+    if (start === null || end === null || start >= end) return [];
+    const result = [];
+    for (let minute = start; minute + DURATION <= end; minute += 30) {
+      result.push(timeOf(minute));
+    }
+    if (editingSlot && !result.includes(timeOf(editingSlot.start))) {
+      result.push(timeOf(editingSlot.start));
+    }
+    return result.sort((a, b) => parseTime(a) - parseTime(b));
+  }, [workStart, workEnd, editingSlot]);
 
   const monthCells = useMemo(() => {
     const y = monthDate.getFullYear();
@@ -446,8 +463,14 @@ export default function App() {
       return;
     }
 
-    if (start + DURATION > 24 * 60) {
-      Alert.alert('Неверное время', 'Занятие не может выходить за пределы суток.');
+    const workStartMinutes = parseTime(workStart);
+    const workEndMinutes = parseTime(workEnd);
+    if (workStartMinutes === null || workEndMinutes === null ||
+        start < workStartMinutes || start + DURATION > workEndMinutes) {
+      Alert.alert(
+        'За пределами рабочего времени',
+        `Занятие на 1,5 часа должно полностью помещаться в интервал ${workStart}–${workEnd}.`
+      );
       return;
     }
 
@@ -537,6 +560,60 @@ export default function App() {
 
   const togglePublish = () => {
     setSchedulePublished(prev => !prev);
+  };
+
+  // Копируем только структуру слотов. Учеников и статусы занятий не переносим.
+  const copySchedule = () => {
+    const target = copyTargetDate.trim();
+    const parsed = new Date(target + 'T12:00:00');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(target) ||
+        Number.isNaN(parsed.getTime()) || keyOf(parsed) !== target) {
+      Alert.alert('Неверная дата', 'Введите дату в формате ГГГГ-ММ-ДД.');
+      return;
+    }
+    if (target === selectedDate) {
+      Alert.alert('Та же дата', 'Выберите другую дату для копирования.');
+      return;
+    }
+
+    const source = slots.filter(s =>
+      s.date === selectedDate &&
+      (instructorFilter === 'Все' || s.instructor === instructorFilter)
+    );
+    if (!source.length) {
+      Alert.alert('Нет слотов', 'На выбранную дату нет слотов для копирования.');
+      return;
+    }
+
+    const existing = slots.filter(s => s.date === target);
+    const copies = source.map((slot, index) => ({
+      ...slot,
+      id: `copy-${Date.now()}-${index}`,
+      date: target,
+      studentId: null,
+      status: 'free'
+    }));
+
+    const conflict = copies.some(copy => existing.some(item =>
+      item.instructor === copy.instructor &&
+      copy.start < item.end && copy.end > item.start
+    ));
+    if (conflict) {
+      Alert.alert(
+        'Есть пересечения',
+        'На выбранной дате уже есть пересекающиеся слоты этого инструктора. Копирование отменено.'
+      );
+      return;
+    }
+
+    setSlots(prev => [...prev, ...copies].sort((a, b) =>
+      a.date.localeCompare(b.date) || a.start - b.start
+    ));
+    setCopyModal(false);
+    Alert.alert(
+      'Готово',
+      `Скопировано слотов: ${copies.length}. Все новые слоты свободны.`
+    );
   };
 
   const saveWorkTime = () => {
@@ -1070,15 +1147,31 @@ export default function App() {
             {editingSlot ? 'Изменить занятие' : 'Новый слот'}
           </Text>
 
-          <Text style={styles.fieldLabel}>Время начала</Text>
-          <TextInput
-            style={styles.input}
-            value={slotTime}
-            onChangeText={setSlotTime}
-            placeholder="09:00"
-            keyboardType="numbers-and-punctuation"
-            placeholderTextColor={C.muted}
-          />
+          <Text style={styles.fieldLabel}>Время начала · занятие 1,5 часа</Text>
+          <View style={styles.timeGrid}>
+            {availableTimes.map(time => (
+              <TouchableOpacity
+                key={time}
+                style={[
+                  styles.timeChip,
+                  slotTime === time && styles.timeChipActive
+                ]}
+                onPress={() => setSlotTime(time)}
+              >
+                <Text style={[
+                  styles.timeChipText,
+                  slotTime === time && styles.timeChipTextActive
+                ]}>
+                  {time}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {availableTimes.length === 0 && (
+            <Text style={styles.mutedParagraph}>
+              Проверьте рабочее время календаря.
+            </Text>
+          )}
 
           <Text style={styles.fieldLabel}>Инструктор</Text>
           <TextInput
@@ -1117,6 +1210,46 @@ export default function App() {
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+    </Modal>
+  );
+
+  // Диалог копирования расписания на другую дату.
+  const renderCopyModal = () => (
+    <Modal
+      visible={copyModal}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setCopyModal(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>Копировать расписание</Text>
+          <Text style={styles.mutedParagraph}>
+            Слоты выбранного дня будут созданы на другую дату. Ученики не копируются.
+          </Text>
+          <Text style={styles.fieldLabel}>Дата назначения (ГГГГ-ММ-ДД)</Text>
+          <TextInput
+            style={styles.input}
+            value={copyTargetDate}
+            onChangeText={setCopyTargetDate}
+            placeholder="2026-12-31"
+            placeholderTextColor={C.muted}
+            keyboardType="numbers-and-punctuation"
+          />
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={copySchedule}
+          >
+            <Text style={styles.primaryButtonText}>Копировать слоты</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={() => setCopyModal(false)}
+          >
+            <Text style={styles.secondaryButtonText}>Отмена</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
     </Modal>
   );
 
@@ -1482,13 +1615,28 @@ export default function App() {
         </TouchableOpacity>
 
         {slot.status === 'free' && (
+          <>
+            <TouchableOpacity
+              style={styles.slotAction}
+              onPress={() => openStudentChoice(slot)}
+            >
+              <Text style={styles.slotActionText}>Записать ученика</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.slotAction}
+              onPress={() => changeSlotStatus(slot, 'reserved')}
+            >
+              <Text style={styles.slotActionText}>Зарезервировать</Text>
+            </TouchableOpacity>
+          </>
+        )}
+
+        {slot.status === 'reserved' && (
           <TouchableOpacity
             style={styles.slotAction}
-            onPress={() => openStudentChoice(slot)}
+            onPress={() => changeSlotStatus(slot, 'free')}
           >
-            <Text style={styles.slotActionText}>
-              Записать ученика
-            </Text>
+            <Text style={styles.slotActionText}>Снять резерв</Text>
           </TouchableOpacity>
         )}
 
@@ -1711,6 +1859,18 @@ export default function App() {
 
       <TouchableOpacity
         style={styles.secondaryButton}
+        onPress={() => {
+          setCopyTargetDate(selectedDate);
+          setCopyModal(true);
+        }}
+      >
+        <Text style={styles.secondaryButtonText}>
+          ▣ Копировать расписание на дату
+        </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.secondaryButton}
         onPress={() => setWorkModal(true)}
       >
         <Text style={styles.secondaryButtonText}>
@@ -1856,6 +2016,7 @@ export default function App() {
       {renderSlotModal()}
       {renderStudentChoice()}
       {renderWorkModal()}
+      {renderCopyModal()}
       {renderStudentDetails()}
     </SafeAreaView>
   );
@@ -2418,6 +2579,39 @@ const styles = StyleSheet.create({
 
   slotCardMain: {
     padding: 10
+  },
+
+  timeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginBottom: 8
+  },
+
+  timeChip: {
+    minWidth: 66,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.panel2,
+    alignItems: 'center'
+  },
+
+  timeChipActive: {
+    backgroundColor: C.yellow,
+    borderColor: C.yellow
+  },
+
+  timeChipText: {
+    color: C.white,
+    fontSize: 13,
+    fontWeight: '800'
+  },
+
+  timeChipTextActive: {
+    color: '#111820'
   },
 
   slotTime: {
