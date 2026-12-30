@@ -50,6 +50,22 @@ const pad = n => String(n).padStart(2, '0');
 const keyOf = d =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+const parseDateKey = value => {
+  if (!value) return null;
+  const raw = String(value).trim();
+  let match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+  match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(raw);
+  if (match) return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]), 12);
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const formatDate = value => {
+  const d = parseDateKey(value);
+  return d ? `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}` : 'Выбрать дату';
+};
+
 const parseTime = value => {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -98,6 +114,10 @@ export default function App() {
   const [studentStartDate, setStudentStartDate] = useState('');
   const [studentEndDate, setStudentEndDate] = useState('');
   const [studentInstructor, setStudentInstructor] = useState('');
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [datePickerTarget, setDatePickerTarget] = useState('');
+  const [datePickerDate, setDatePickerDate] = useState(new Date());
+  const [datePickerMode, setDatePickerMode] = useState('calendar');
   const [instructorPickerOpen, setInstructorPickerOpen] = useState(false);
   const [studentMethodist, setStudentMethodist] = useState('');
 
@@ -305,10 +325,7 @@ export default function App() {
     trash.find(s => s.id === id)?.name ||
     '';
 
-  const selectedDateLabel = (() => {
-    const d = new Date(`${selectedDate}T12:00:00`);
-    return `${d.getDate()} ${MONTHS[d.getMonth()].toLowerCase()} ${d.getFullYear()}`;
-  })();
+  const selectedDateLabel = formatDate(selectedDate);
 
   const sortedStudents = useMemo(
     () => sortStudents(students),
@@ -577,7 +594,7 @@ export default function App() {
         {
           text: 'Удалить',
           style: 'destructive',
-          onPress: () => setSlots(prev => prev.filter(s => s.id !== slot.id))
+          onPress: () => { setSlots(prev => prev.filter(s => s.id !== slot.id)); setSlotModal(false); setEditingSlot(null); }
         }
       ]
     );
@@ -632,7 +649,7 @@ export default function App() {
     const parsed = new Date(target + 'T12:00:00');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(target) ||
         Number.isNaN(parsed.getTime()) || keyOf(parsed) !== target) {
-      Alert.alert('Неверная дата', 'Введите дату в формате ГГГГ-ММ-ДД.');
+      Alert.alert('Неверная дата', 'Выберите дату в формате ДД.ММ.ГГГГ.');
       return;
     }
     if (target === selectedDate) {
@@ -1026,7 +1043,7 @@ export default function App() {
           <View key={item.id} style={styles.trashCard}>
             <View style={{flex:1}}>
               <Text style={styles.studentName}>{item.note || (type === 'income' ? 'Поступление' : 'Расход')}</Text>
-              <Text style={styles.studentDetail}>{item.date}{item.instructorName ? ` · ${item.instructorName}` : ''}</Text>
+              <Text style={styles.studentDetail}>{formatDate(item.date)}{item.instructorName ? ` · ${item.instructorName}` : ''}</Text>
               {!!item.studentId && <Text style={styles.studentDetail}>{students.find(x => x.id === item.studentId)?.name || 'Ученик'}</Text>}
             </View>
             <Text style={[styles.studentName,{color:type === 'income' ? C.green : C.red}]}>{type === 'income' ? '+' : '−'}{Number(item.amount).toLocaleString('ru-RU')} ₽</Text>
@@ -1165,6 +1182,62 @@ export default function App() {
     </Modal>
   );
 
+  const openDatePicker = (target, value) => {
+    const parsed = parseDateKey(value) || new Date();
+    setDatePickerTarget(target);
+    setDatePickerDate(new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12));
+    setDatePickerMode('calendar');
+    setDatePickerOpen(true);
+  };
+
+  const commitPickedDate = date => {
+    const value = keyOf(date);
+    if (datePickerTarget === 'studentStartDate') setStudentStartDate(value);
+    if (datePickerTarget === 'studentEndDate') setStudentEndDate(value);
+    if (datePickerTarget === 'copyTargetDate') setCopyTargetDate(value);
+    if (datePickerTarget === 'calendar') { setSelectedDate(value); setMonthDate(new Date(date.getFullYear(), date.getMonth(), 1)); }
+    setDatePickerOpen(false);
+  };
+
+  const changePickerMonth = delta => setDatePickerDate(prev =>
+    new Date(prev.getFullYear(), prev.getMonth() + delta, 1, 12)
+  );
+
+  const renderDatePicker = () => {
+    const year = datePickerDate.getFullYear();
+    const month = datePickerDate.getMonth();
+    const offset = (new Date(year, month, 1).getDay() + 6) % 7;
+    const days = new Date(year, month + 1, 0).getDate();
+    const cells = [...Array(offset).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+    while (cells.length % 7) cells.push(null);
+    const years = Array.from({ length: 81 }, (_, i) => 1980 + i);
+    return (
+      <Modal visible={datePickerOpen} transparent animationType="fade" onRequestClose={() => setDatePickerOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, styles.datePickerCard]}>
+            <Text style={styles.modalTitle}>Выбор даты</Text>
+            <View style={styles.datePickerHeader}>
+              <TouchableOpacity style={styles.datePickerArrow} onPress={() => changePickerMonth(-1)}><Text style={styles.monthArrow}>‹</Text></TouchableOpacity>
+              <View style={styles.datePickerHeaderCenter}>
+                <TouchableOpacity style={styles.datePickerHeaderButton} onPress={() => setDatePickerMode('month')}><Text style={styles.datePickerHeaderText}>{MONTHS[month]}</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.datePickerHeaderButton} onPress={() => setDatePickerMode('year')}><Text style={styles.datePickerHeaderText}>{year}⌄</Text></TouchableOpacity>
+              </View>
+              <TouchableOpacity style={styles.datePickerArrow} onPress={() => changePickerMonth(1)}><Text style={styles.monthArrow}>›</Text></TouchableOpacity>
+            </View>
+            {datePickerMode === 'calendar' && <>
+              <View style={styles.datePickerGrid}>{WEEK.map(day => <Text key={day} style={styles.datePickerWeek}>{day}</Text>)}
+                {cells.map((day, i) => day ? <TouchableOpacity key={`${year}-${month}-${day}`} style={[styles.datePickerDay, day === datePickerDate.getDate() && styles.datePickerDaySelected]} onPress={() => commitPickedDate(new Date(year, month, day, 12))}><Text style={[styles.datePickerDayText, day === datePickerDate.getDate() && styles.datePickerDayTextSelected]}>{day}</Text></TouchableOpacity> : <View key={`empty-${i}`} style={styles.datePickerDay}/>) }
+              </View>
+            </>}
+            {datePickerMode === 'month' && <View style={styles.datePickerMonthGrid}>{MONTHS.map((name, i) => <TouchableOpacity key={name} style={[styles.datePickerMonth, month === i && styles.datePickerDaySelected]} onPress={() => {setDatePickerDate(new Date(year, i, 1, 12));setDatePickerMode('calendar');}}><Text style={[styles.datePickerDayText, month === i && styles.datePickerDayTextSelected]}>{name}</Text></TouchableOpacity>)}</View>}
+            {datePickerMode === 'year' && <ScrollView style={styles.datePickerYearList} contentOffset={{x:0,y:Math.max(0,(year-1980)*48-100)}} contentContainerStyle={styles.datePickerYearContent}>{years.map(y => <TouchableOpacity key={y} style={[styles.datePickerYear, year === y && styles.datePickerDaySelected]} onPress={() => {setDatePickerDate(new Date(y, month, 1, 12));setDatePickerMode('calendar');}}><Text style={[styles.datePickerDayText, year === y && styles.datePickerDayTextSelected]}>{y}</Text></TouchableOpacity>)}</ScrollView>}
+            <View style={styles.datePickerFooter}><Text style={styles.datePickerPreview}>{formatDate(keyOf(datePickerDate))}</Text><TouchableOpacity style={styles.secondaryButton} onPress={() => setDatePickerOpen(false)}><Text style={styles.secondaryButtonText}>Отмена</Text></TouchableOpacity></View>
+          </View>
+        </View>
+      </Modal>
+    );
+  };
+
   // Форма ученика: создание и редактирование
   const renderStudentModal = () => (
     <Modal
@@ -1177,11 +1250,8 @@ export default function App() {
         style={styles.modalOverlay}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView
-          contentContainerStyle={styles.modalScrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.modalCard}>
+        <View style={[styles.modalCard, styles.studentFormCard]}>
+          <ScrollView style={styles.studentFormScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <Text style={styles.modalTitle}>
               {editingStudentId
                 ? 'Редактировать ученика'
@@ -1243,9 +1313,9 @@ export default function App() {
             <Text style={styles.fieldLabel}>Уже оплачено (₽)</Text>
             <Text style={styles.input}>{Number(students.find(s => s.id === editingStudentId)?.paid ?? studentPaid ?? 0).toLocaleString('ru-RU')} ₽ — сумма обновляется из кассы</Text>
             <Text style={styles.fieldLabel}>Дата начала</Text>
-            <TextInput style={styles.input} value={studentStartDate} onChangeText={setStudentStartDate} placeholder="ГГГГ-ММ-ДД" placeholderTextColor={C.muted}/>
+            <TouchableOpacity style={styles.dateField} onPress={() => openDatePicker('studentStartDate', studentStartDate)}><Text style={[styles.dateFieldText, !studentStartDate && {color:C.muted}]}>{formatDate(studentStartDate)}</Text><Text style={styles.dateFieldIcon}>▦</Text></TouchableOpacity>
             <Text style={styles.fieldLabel}>Дата окончания</Text>
-            <TextInput style={styles.input} value={studentEndDate} onChangeText={setStudentEndDate} placeholder="ГГГГ-ММ-ДД" placeholderTextColor={C.muted}/>
+            <TouchableOpacity style={styles.dateField} onPress={() => openDatePicker('studentEndDate', studentEndDate)}><Text style={[styles.dateFieldText, !studentEndDate && {color:C.muted}]}>{formatDate(studentEndDate)}</Text><Text style={styles.dateFieldIcon}>▦</Text></TouchableOpacity>
             <Text style={styles.fieldLabel}>Инструктор</Text>
             <TouchableOpacity style={styles.input} onPress={() => setInstructorPickerOpen(true)}><Text style={{color: studentInstructor ? C.white : C.muted}}>{instructorRecords.find(x => String(x.id) === String(studentInstructor))?.name || instructorRecords.find(x => (x.name || x.fullName) === studentInstructor)?.name || instructorRecords.find(x => (x.name || x.fullName) === studentInstructor)?.fullName || 'Выбрать инструктора'}</Text></TouchableOpacity>
             <Text style={styles.fieldLabel}>Методист</Text>
@@ -1253,25 +1323,15 @@ export default function App() {
             <Text style={styles.fieldLabel}>Комментарий</Text>
             <TextInput style={styles.input} value={studentComment} onChangeText={setStudentComment} placeholder="Примечание по ученику" placeholderTextColor={C.muted}/>
 
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={saveStudent}
-            >
-              <Text style={styles.primaryButtonText}>
-                Сохранить ученика
-              </Text>
+          </ScrollView>
+          <View style={styles.studentFormActions}>
+            <TouchableOpacity style={[styles.primaryButton, styles.studentFormSave]} onPress={saveStudent}>
+              <Text style={styles.primaryButtonText}>{editingStudentId ? 'Сохранить изменения' : '＋ Добавить ученика'}</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.secondaryButton}
-              onPress={() => setStudentModal(false)}
-            >
-              <Text style={styles.secondaryButtonText}>
-                Отмена
-              </Text>
-            </TouchableOpacity>
+            {editingStudentId ? <TouchableOpacity style={styles.studentFormDelete} onPress={() => { const student = students.find(x => x.id === editingStudentId); setStudentModal(false); if (student) moveStudentToTrash(student); }}><Text style={styles.studentFormDeleteText}>Удалить</Text></TouchableOpacity> : null}
+            <TouchableOpacity style={styles.studentFormCancel} onPress={() => setStudentModal(false)}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
           </View>
-        </ScrollView>
+        </View>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -1344,7 +1404,8 @@ export default function App() {
         style={styles.modalOverlay}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.modalCard}>
+        <View style={[styles.modalCard, styles.slotFormCard]}>
+          <ScrollView style={styles.slotFormScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Text style={styles.modalTitle}>
             {editingSlot ? 'Изменить занятие' : 'Новый слот'}
           </Text>
@@ -1393,23 +1454,12 @@ export default function App() {
             placeholderTextColor={C.muted}
           />
 
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={saveSlot}
-          >
-            <Text style={styles.primaryButtonText}>
-              Сохранить слот
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={() => setSlotModal(false)}
-          >
-            <Text style={styles.secondaryButtonText}>
-              Отмена
-            </Text>
-          </TouchableOpacity>
+          </ScrollView>
+          <View style={styles.studentFormActions}>
+            <TouchableOpacity style={styles.primaryButton} onPress={saveSlot}><Text style={styles.primaryButtonText}>{editingSlot ? 'Сохранить изменения' : 'Сохранить слот'}</Text></TouchableOpacity>
+            {editingSlot ? <TouchableOpacity style={styles.studentFormDelete} onPress={() => deleteSlot(editingSlot)}><Text style={styles.studentFormDeleteText}>Удалить занятие</Text></TouchableOpacity> : null}
+            <TouchableOpacity style={styles.studentFormCancel} onPress={() => setSlotModal(false)}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -1425,24 +1475,15 @@ export default function App() {
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalCard}>
-          <Text style={styles.modalTitle}>Копировать расписание</Text>
-          <Text style={styles.mutedParagraph}>
-            Слоты выбранного дня будут созданы на другую дату. Ученики не копируются.
-          </Text>
-          <Text style={styles.fieldLabel}>Дата назначения (ГГГГ-ММ-ДД)</Text>
-          <TextInput
-            style={styles.input}
-            value={copyTargetDate}
-            onChangeText={setCopyTargetDate}
-            placeholder="2026-12-31"
-            placeholderTextColor={C.muted}
-            keyboardType="numbers-and-punctuation"
-          />
+          <Text style={styles.modalTitle}>Копирование расписания</Text>
+          <View style={styles.copyInfoCard}><Text style={styles.copyInfoIcon}>▣</Text><View style={{flex:1}}><Text style={styles.copyInfoTitle}>Перенос расписания</Text><Text style={styles.copyInfoText}>Скопируем время и инструкторов. Ученики и статусы занятий останутся только в исходном дне.</Text></View></View>
+          <Text style={styles.fieldLabel}>Дата назначения</Text>
+          <TouchableOpacity style={styles.dateField} onPress={() => openDatePicker('copyTargetDate', copyTargetDate)}><Text style={styles.dateFieldText}>{formatDate(copyTargetDate)}</Text><Text style={styles.dateFieldIcon}>▦</Text></TouchableOpacity>
           <TouchableOpacity
-            style={styles.primaryButton}
+            style={[styles.primaryButton, styles.copyScheduleButton]}
             onPress={copySchedule}
           >
-            <Text style={styles.primaryButtonText}>Копировать слоты</Text>
+            <Text style={styles.primaryButtonText}>▣  Скопировать расписание</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.secondaryButton}
@@ -1741,7 +1782,7 @@ export default function App() {
                 {student.name}
               </Text>
               <Text style={styles.studentDetail}>
-                Удалён: {new Date(student.deletedAt).toLocaleDateString('ru-RU')}
+                Удалён: {formatDate(new Date(student.deletedAt))}
               </Text>
             </View>
 
@@ -1935,9 +1976,10 @@ export default function App() {
               <Text style={styles.monthArrow}>‹</Text>
             </TouchableOpacity>
 
-            <Text style={styles.monthTitle}>
-              {MONTHS[monthDate.getMonth()]} {monthDate.getFullYear()}
-            </Text>
+            <View style={styles.datePickerHeaderCenter}>
+              <TouchableOpacity style={styles.datePickerHeaderButton} onPress={() => openDatePicker('calendar', selectedDate)}><Text style={styles.datePickerHeaderText}>{MONTHS[monthDate.getMonth()]}</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.datePickerHeaderButton} onPress={() => openDatePicker('calendar', selectedDate)}><Text style={styles.datePickerHeaderText}>{monthDate.getFullYear()}⌄</Text></TouchableOpacity>
+            </View>
 
             <TouchableOpacity
               onPress={() => setMonthDate(new Date(
@@ -2070,15 +2112,15 @@ export default function App() {
       </TouchableOpacity>
 
       <TouchableOpacity
-        style={styles.secondaryButton}
+        style={styles.copyTriggerButton}
         onPress={() => {
           setCopyTargetDate(selectedDate);
           setCopyModal(true);
         }}
       >
-        <Text style={styles.secondaryButtonText}>
-          ▣ Копировать расписание на дату
-        </Text>
+        <Text style={styles.copyTriggerIcon}>▣</Text>
+        <View style={{flex:1}}><Text style={styles.copyTriggerTitle}>Копировать расписание</Text><Text style={styles.copyTriggerSubtitle}>Перенести слоты на другой день</Text></View>
+        <Text style={styles.copyTriggerArrow}>›</Text>
       </TouchableOpacity>
 
       <TouchableOpacity
@@ -2154,7 +2196,8 @@ export default function App() {
       onRequestClose={() => setStudentDetails(null)}
     >
       <View style={styles.modalOverlay}>
-        <View style={styles.modalCard}>
+        <View style={[styles.modalCard, styles.studentDetailsCard]}>
+          <ScrollView style={styles.studentDetailsScroll} contentContainerStyle={styles.modalScrollContent} showsVerticalScrollIndicator={false}>
           {detailStudent && (
             <>
               {detailStudent.photo ? (
@@ -2180,6 +2223,8 @@ export default function App() {
                   Группа: {detailStudent.group}
                 </Text>
               )}
+              {!!detailStudent.startDate && <Text style={styles.studentDetail}>Дата начала: {formatDate(detailStudent.startDate)}</Text>}
+              {!!detailStudent.endDate && <Text style={styles.studentDetail}>Дата окончания: {formatDate(detailStudent.endDate)}</Text>}
               <Text style={styles.studentDetail}>
                 Всего занятий по пакету: {detailStudent.packageLessons || 25} · Проведено занятий: {detailStudent.completedLessons || 0} · Осталось занятий: {Math.max(0, Number(detailStudent.packageLessons || 0) - Number(detailStudent.completedLessons || 0))}
               </Text>
@@ -2190,35 +2235,18 @@ export default function App() {
               {!!detailStudent.comment && <Text style={styles.studentDetail}>Комментарий: {detailStudent.comment}</Text>}
               <Text style={styles.fieldLabel}>Платежи</Text>
               {transactions.filter(t => t.type === 'income' && (t.studentId === detailStudent.id || (!t.studentId && (t.note || '').includes(detailStudent.name)))).map(t => (
-                <Text key={t.id} style={styles.studentDetail}>{t.date} · {Number(t.amount || 0).toLocaleString('ru-RU')} ₽ · {t.note}</Text>
+                <Text key={t.id} style={styles.studentDetail}>{formatDate(t.date)} · {Number(t.amount || 0).toLocaleString('ru-RU')} ₽ · {t.note}</Text>
               ))}
 
-              <TouchableOpacity
-                style={styles.primaryButton}
-                onPress={() => openEditStudent(detailStudent)}
-              >
-                <Text style={styles.primaryButtonText}>
-                  Редактировать
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.deleteStudentButton}
-                onPress={() => moveStudentToTrash(detailStudent)}
-              >
-                <Text style={styles.deleteStudentText}>
-                  Удалить в корзину
-                </Text>
-              </TouchableOpacity>
             </>
           )}
 
-          <TouchableOpacity
-            style={styles.cancelButton}
-            onPress={() => setStudentDetails(null)}
-          >
-            <Text style={styles.cancelText}>Закрыть</Text>
-          </TouchableOpacity>
+          </ScrollView>
+          <View style={styles.studentFormActions}>
+            <TouchableOpacity style={styles.primaryButton} onPress={() => openEditStudent(detailStudent)}><Text style={styles.primaryButtonText}>Изменить карточку</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.studentFormDelete} onPress={() => moveStudentToTrash(detailStudent)}><Text style={styles.studentFormDeleteText}>Удалить ученика</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.studentFormCancel} onPress={() => setStudentDetails(null)}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
+          </View>
         </View>
       </View>
     </Modal>
@@ -2322,6 +2350,8 @@ export default function App() {
       {renderCopyModal()}
       {renderStudentDetails()}
       {renderInstructorPicker()}
+      {renderDatePicker()}
+      {renderDatePicker()}
       {renderPaymentStudentPicker()}
       {renderTransactionEditModal()}
     </SafeAreaView>
@@ -3064,6 +3094,50 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingTop: 12
   },
+
+  studentFormCard: { width: '100%', maxHeight: '94%', paddingBottom: 10 },
+  slotFormCard: { width: '100%', maxHeight: '92%', paddingBottom: 10 },
+  slotFormScroll: { flexShrink: 1 },
+  studentFormScroll: { flexShrink: 1 },
+  studentFormActions: { paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line, gap: 8 },
+  studentFormSave: { marginBottom: 0 },
+  studentFormDelete: { backgroundColor: '#3A1D22', borderWidth: 1, borderColor: C.red, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  studentFormDeleteText: { color: '#FF7770', fontWeight: '800', fontSize: 15 },
+  studentFormCancel: { backgroundColor: C.panel2, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  studentDetailsCard: { width: '100%', maxHeight: '92%' },
+  studentDetailsScroll: { flexShrink: 1 },
+  dateField: { minHeight: 48, borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.panel2, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  dateFieldText: { color: C.white, fontSize: 15, fontWeight: '600' },
+  dateFieldIcon: { color: C.yellow, fontSize: 20 },
+  datePickerCard: { width: '100%', maxHeight: '88%' },
+  copyInfoCard: { flexDirection: 'row', gap: 12, padding: 14, borderRadius: 14, backgroundColor: C.panel2, borderWidth: 1, borderColor: C.line, marginBottom: 12 },
+  copyInfoIcon: { color: C.yellow, fontSize: 28, fontWeight: '900' },
+  copyInfoTitle: { color: C.white, fontWeight: '900', fontSize: 15, marginBottom: 4 },
+  copyInfoText: { color: C.muted, fontSize: 12, lineHeight: 17 },
+  copyScheduleButton: { backgroundColor: C.red, borderColor: C.red },
+  copyTriggerButton: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginTop: 10, marginBottom: 8, borderRadius: 14, backgroundColor: '#281D20', borderWidth: 1, borderColor: '#704047' },
+  copyTriggerIcon: { color: C.yellow, fontSize: 25, fontWeight: '900' },
+  copyTriggerTitle: { color: C.white, fontWeight: '900', fontSize: 14 },
+  copyTriggerSubtitle: { color: C.muted, fontSize: 11, marginTop: 3 },
+  copyTriggerArrow: { color: C.yellow, fontSize: 25, fontWeight: '900' },
+  datePickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  datePickerHeaderCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  datePickerHeaderButton: { backgroundColor: C.panel2, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
+  datePickerHeaderText: { color: C.yellow, fontWeight: '900', fontSize: 16 },
+  datePickerArrow: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel2, borderRadius: 12 },
+  datePickerGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start' },
+  datePickerWeek: { width: '14.2857%', textAlign: 'center', color: C.muted, fontWeight: '800', paddingVertical: 8 },
+  datePickerDay: { width: '14.2857%', height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  datePickerDaySelected: { backgroundColor: C.yellow },
+  datePickerDayText: { color: C.white, fontWeight: '700' },
+  datePickerDayTextSelected: { color: '#111820', fontWeight: '900' },
+  datePickerMonthGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
+  datePickerMonth: { width: '31%', minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderRadius: 10, backgroundColor: C.panel2 },
+  datePickerYearList: { maxHeight: 330 },
+  datePickerYearContent: { gap: 6 },
+  datePickerYear: { minHeight: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel2 },
+  datePickerFooter: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: C.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  datePickerPreview: { color: C.white, fontWeight: '900', fontSize: 17 },
 
   modalOverlay: {
     flex: 1,
