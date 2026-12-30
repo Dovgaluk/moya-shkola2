@@ -1,8 +1,7 @@
-
 {
   "expo": {
     "name": "Формула",
-    "slug": "moya-avtoshkola-new",
+    "slug": "formula-driving-school",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
@@ -11,14 +10,14 @@
       "backgroundColor": "#080C12"
     },
     "android": {
-      "package": "ru.moyaavtoshkola.newapp",
+      "package": "ru.formula.drivingschool",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#080C12"
       }
     },
     "ios": {
-      "bundleIdentifier": "ru.moyaavtoshkola.newapp"
+      "bundleIdentifier": "ru.formula.drivingschool"
     }
   }
 }

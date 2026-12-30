@@ -10,6 +10,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
+import JSZip from 'jszip';
 
 const C = {
   bg: '#080C12', panel: '#141B26', panel2: '#1B2431',
@@ -89,6 +90,16 @@ export default function App() {
   const [studentPhone, setStudentPhone] = useState('');
   const [studentGroup, setStudentGroup] = useState('');
   const [studentPhoto, setStudentPhoto] = useState(null);
+  const [studentLessons, setStudentLessons] = useState('25');
+  const [studentCompletedLessons, setStudentCompletedLessons] = useState('0');
+  const [studentPrice, setStudentPrice] = useState('0');
+  const [studentPaid, setStudentPaid] = useState('0');
+  const [studentComment, setStudentComment] = useState('');
+  const [studentStartDate, setStudentStartDate] = useState('');
+  const [studentEndDate, setStudentEndDate] = useState('');
+  const [studentInstructor, setStudentInstructor] = useState('');
+  const [instructorPickerOpen, setInstructorPickerOpen] = useState(false);
+  const [studentMethodist, setStudentMethodist] = useState('');
 
   // Слоты календаря
   const [slotModal, setSlotModal] = useState(false);
@@ -110,10 +121,24 @@ export default function App() {
 
   // Касса и расходы
   const [transactions, setTransactions] = useState([]);
+  const [instructorRecords, setInstructorRecords] = useState([]);
+  const [methodistRecords, setMethodistRecords] = useState([]);
+  const [vehicles, setVehicles] = useState([]);
+  const [schoolRecords, setSchoolRecords] = useState([]);
+  const [legacyData, setLegacyData] = useState({});
   const [transactionAmount, setTransactionAmount] = useState('');
   const [transactionNote, setTransactionNote] = useState('');
+  const [paymentStudentId, setPaymentStudentId] = useState('');
+  const [paymentStudentPicker, setPaymentStudentPicker] = useState(false);
+  const [paymentStudentSearch, setPaymentStudentSearch] = useState('');
+  const [cashInstructorFilter, setCashInstructorFilter] = useState('Все');
+  const [editingTransaction, setEditingTransaction] = useState(null);
+  const [editingTransactionAmount, setEditingTransactionAmount] = useState('');
 
   const [studentDetails, setStudentDetails] = useState(null);
+  const [directoryName, setDirectoryName] = useState('');
+  const [directoryPhone, setDirectoryPhone] = useState('');
+  const [directoryNote, setDirectoryNote] = useState('');
 
   // Загрузка всех сохранённых данных
   useEffect(() => {
@@ -155,6 +180,11 @@ export default function App() {
           if (Array.isArray(data.transactions)) {
             setTransactions(data.transactions);
           }
+          if (Array.isArray(data.instructors)) setInstructorRecords(data.instructors);
+          if (Array.isArray(data.methodists)) setMethodistRecords(data.methodists);
+          if (Array.isArray(data.vehicles)) setVehicles(data.vehicles);
+          if (Array.isArray(data.records)) setSchoolRecords(data.records);
+          if (data.legacyData && typeof data.legacyData === 'object') setLegacyData(data.legacyData);
         }
       } catch (error) {
         Alert.alert(
@@ -182,7 +212,12 @@ export default function App() {
         schedulePublished,
         workStart,
         workEnd,
-        transactions
+        transactions,
+        instructors: instructorRecords,
+        methodists: methodistRecords,
+        vehicles,
+        records: schoolRecords,
+        legacyData
       })
     ).catch(() => {
       Alert.alert(
@@ -198,6 +233,11 @@ export default function App() {
     workStart,
     workEnd,
     transactions,
+    instructorRecords,
+    methodistRecords,
+    vehicles,
+    schoolRecords,
+    legacyData,
     storageLoaded
   ]);
 
@@ -217,12 +257,12 @@ export default function App() {
   }, [storageLoaded]);
 
   const instructors = useMemo(() => {
-    const names = [...new Set(
-      slots.map(s => s.instructor).filter(Boolean)
-    )];
-
+    const names = [...new Set([
+      ...slots.map(s => s.instructor).filter(Boolean),
+      ...instructorRecords.map(x => x.name || x.fullName).filter(Boolean)
+    ])];
     return names.sort((a, b) => a.localeCompare(b, 'ru'));
-  }, [slots]);
+  }, [slots, instructorRecords]);
 
   const daySlots = useMemo(() => slots
     .filter(s => s.date === selectedDate)
@@ -297,6 +337,8 @@ export default function App() {
     setStudentPhone('');
     setStudentGroup('');
     setStudentPhoto(null);
+    setStudentLessons('25'); setStudentCompletedLessons('0'); setStudentPrice('0'); setStudentPaid('0');
+    setStudentComment(''); setStudentStartDate(''); setStudentEndDate(''); setStudentInstructor(''); setStudentMethodist('');
     setStudentModal(true);
   };
 
@@ -307,6 +349,10 @@ export default function App() {
     setStudentPhone(student.phone || '');
     setStudentGroup(student.group || '');
     setStudentPhoto(student.photo || null);
+    setStudentLessons(String(student.packageLessons ?? 25)); setStudentCompletedLessons(String(student.completedLessons ?? 0));
+    setStudentPrice(String(student.price ?? 0)); setStudentPaid(String(student.paid ?? 0));
+    setStudentComment(student.comment || ''); setStudentStartDate(student.startDate || ''); setStudentEndDate(student.endDate || '');
+    setStudentInstructor(student.instructorId || ''); setStudentMethodist(student.methodistId || '');
     setStudentDetails(null);
     setStudentModal(true);
   };
@@ -344,12 +390,20 @@ export default function App() {
       return;
     }
 
+    const previous = students.find(s => s.id === editingStudentId) || {};
     const updatedStudent = {
+      ...previous,
       id: editingStudentId || String(Date.now()),
       name: studentName.trim(),
       phone: studentPhone.trim(),
       group: studentGroup.trim(),
-      photo: studentPhoto
+      photo: studentPhoto,
+      packageLessons: Math.max(0, Number(studentLessons) || 0),
+      completedLessons: Math.max(0, Number(studentCompletedLessons) || 0),
+      price: Math.max(0, Number(String(studentPrice).replace(',', '.')) || 0),
+      paid: Math.max(0, Number(String(studentPaid).replace(',', '.')) || 0),
+      comment: studentComment.trim(), startDate: studentStartDate.trim(), endDate: studentEndDate.trim(),
+      instructorId: studentInstructor.trim(), methodistId: studentMethodist.trim()
     };
 
     if (editingStudentId) {
@@ -485,6 +539,10 @@ export default function App() {
       status: editingSlot?.status || 'free'
     };
 
+    if (slot.instructor && !instructorRecords.some(x => (x.name || x.fullName) === slot.instructor)) {
+      setInstructorRecords(prev => [...prev, { id: `instructor-${Date.now()}`, name: slot.instructor, phone: '', car: '', plate: '' }]);
+    }
+
     setSlots(prev => {
       const withoutCurrent = prev.filter(s => s.id !== slot.id);
       const conflict = withoutCurrent.some(s =>
@@ -553,9 +611,15 @@ export default function App() {
   };
 
   const changeSlotStatus = (slot, status) => {
-    setSlots(prev => prev.map(s =>
-      s.id === slot.id ? { ...s, status } : s
-    ));
+    const previousStatus = slot.status;
+    if (previousStatus === status) return;
+    if (slot.studentId && (previousStatus === 'done' || status === 'done')) {
+      const delta = status === 'done' ? 1 : -1;
+      setStudents(prev => prev.map(student => student.id === slot.studentId ? {
+        ...student, completedLessons: Math.max(0, Number(student.completedLessons || 0) + delta)
+      } : student));
+    }
+    setSlots(prev => prev.map(s => s.id === slot.id ? { ...s, status } : s));
   };
 
   const togglePublish = () => {
@@ -631,129 +695,222 @@ export default function App() {
     setWorkModal(false);
   };
 
-  // Создание резервной копии всех данных
+  // Резервная копия ZIP: данные и локальные фотографии в одном архиве.
   const createBackup = async () => {
     try {
+      const zip = new JSZip();
       const backup = {
-        app: 'formula-driving-school',
-        version: 2,
+        app: 'formula-driving-school', version: 3,
         createdAt: new Date().toISOString(),
-        students,
-        trash,
-        slots,
-        schedulePublished,
-        workStart,
-        workEnd,
-        transactions
+        students, trash, slots, schedulePublished, workStart, workEnd,
+        transactions, instructors: instructorRecords, methodists: methodistRecords,
+        vehicles, records: schoolRecords, legacyData
       };
-
-      const uri =
-        FileSystem.cacheDirectory +
-        'formula-backup-' +
-        new Date().toISOString().replace(/[:.]/g, '-') +
-        '.json';
-
-      await FileSystem.writeAsStringAsync(
-        uri,
-        JSON.stringify(backup, null, 2)
-      );
-
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: 'application/json',
-          dialogTitle: 'Сохранить резервную копию Формулы'
-        });
-      } else {
-        Alert.alert('Копия создана', 'Файл сохранён: ' + uri);
+      const photoMap = {};
+      const collections = [
+        ['students', students, 'photo'],
+        ['trash', trash, 'photo'],
+        ['instructors', instructorRecords, 'photoUri'],
+        ['methodists', methodistRecords, 'photoUri'],
+        ['vehicles', vehicles, 'photoUri']
+      ];
+      for (const [collection, items, field] of collections) {
+        for (let i = 0; i < items.length; i++) {
+          const uri = items[i]?.[field];
+          if (typeof uri !== 'string' || !uri.startsWith('file://')) continue;
+          try {
+            const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+            const path = `photos/${collection}_${i}.bin`;
+            zip.file(path, base64, { base64: true });
+            photoMap[`${collection}:${i}:${field}`] = path;
+          } catch (e) { console.warn('Фото не включено в резервную копию:', e); }
+        }
       }
+      zip.file('data.json', JSON.stringify(backup, null, 2));
+      zip.file('photos.json', JSON.stringify(photoMap, null, 2));
+      zip.file('README.txt', 'Резервная копия приложения «Формула». Данные и доступные локальные фотографии.');
+      const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });
+      const uri = `${FileSystem.cacheDirectory}formula-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
+      await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: 'application/zip', dialogTitle: 'Сохранить резервную копию Формулы' });
+      } else Alert.alert('Копия создана', `Файл сохранён: ${uri}`);
     } catch (error) {
-      Alert.alert(
-        'Ошибка',
-        'Не удалось создать резервную копию.'
-      );
+      console.warn(error);
+      Alert.alert('Ошибка', 'Не удалось создать ZIP-резервную копию.');
     }
   };
 
-  // Восстановление данных из резервной копии
+  const applyRestoredData = async restored => {
+    const normalized = {
+      students: Array.isArray(restored.students) ? restored.students : [],
+      trash: Array.isArray(restored.trash) ? restored.trash : [],
+      slots: Array.isArray(restored.slots) ? restored.slots : [],
+      schedulePublished: !!restored.schedulePublished,
+      workStart: restored.workStart || '08:00', workEnd: restored.workEnd || '20:00',
+      transactions: Array.isArray(restored.transactions) ? restored.transactions : [],
+      instructors: Array.isArray(restored.instructors) ? restored.instructors : [],
+      methodists: Array.isArray(restored.methodists) ? restored.methodists : [],
+      vehicles: Array.isArray(restored.vehicles) ? restored.vehicles : [],
+      records: Array.isArray(restored.records) ? restored.records : [],
+      legacyData: restored.legacyData && typeof restored.legacyData === 'object' ? restored.legacyData : {}
+    };
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+    setStudents(normalized.students); setTrash(normalized.trash); setSlots(normalized.slots);
+    setSchedulePublished(normalized.schedulePublished); setWorkStart(normalized.workStart);
+    setWorkEnd(normalized.workEnd); setTransactions(normalized.transactions);
+    setInstructorRecords(normalized.instructors); setMethodistRecords(normalized.methodists);
+    setVehicles(normalized.vehicles); setSchoolRecords(normalized.records); setLegacyData(normalized.legacyData);
+  };
+
   const restoreBackup = async () => {
     try {
       const picked = await DocumentPicker.getDocumentAsync({
-        type: ['application/json', 'text/json'],
-        copyToCacheDirectory: true,
-        multiple: false
+        type: ['application/json', 'text/json', 'application/zip', 'application/x-zip-compressed', '*/*'],
+        copyToCacheDirectory: true, multiple: false
       });
-
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
-
-      const raw = await FileSystem.readAsStringAsync(
-        picked.assets[0].uri
-      );
-
-      const data = JSON.parse(raw);
-
-      if (
-        data.app !== 'formula-driving-school' ||
-        !Array.isArray(data.students) ||
-        !Array.isArray(data.slots)
-      ) {
-        Alert.alert(
-          'Неверный файл',
-          'Это не резервная копия приложения «Формула».'
+      const asset = picked.assets[0];
+      const rawBase64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+      let data;
+      let photoMap = {};
+      const isZip = /\.zip$/i.test(asset.name || '') || /zip/i.test(asset.mimeType || '') || rawBase64.startsWith('UEsDB') || rawBase64.startsWith('UEsFB');
+      if (isZip) {
+        const zip = await JSZip.loadAsync(rawBase64, { base64: true });
+        // Поддерживаем и архивы с файлами в корне, и архивы, упакованные
+        // вместе с общей папкой (Android/Files иногда сохраняет именно так).
+        const dataFile = zip.file('data.json') || Object.values(zip.files).find(file =>
+          !file.dir && /(^|\/)data\.json$/i.test(file.name)
         );
+        if (!dataFile) throw new Error('В ZIP-архиве не найден data.json. Выберите резервную копию именно из «Моей автошколы».');
+        data = JSON.parse(await dataFile.async('string'));
+        const mapFile = zip.file('photos.json') || Object.values(zip.files).find(file =>
+          !file.dir && /(^|\/)photos\.json$/i.test(file.name)
+        );
+        if (mapFile) photoMap = JSON.parse(await mapFile.async('string'));
+        for (const [key, path] of Object.entries(photoMap || {})) {
+          const file = zip.file(path) || Object.values(zip.files).find(entry => !entry.dir && entry.name.endsWith(String(path).replace(/^\//, '')));
+          if (!file) continue;
+          const base64 = await file.async('base64');
+          const out = `${FileSystem.cacheDirectory}formula-restored-${Date.now()}-${key.replace(/[^a-z0-9]/gi, '-')}.jpg`;
+          await FileSystem.writeAsStringAsync(out, base64, { encoding: FileSystem.EncodingType.Base64 });
+          if (key === 'school:logoUri') {
+            data.school = { ...(data.school || {}), logoUri: out };
+          } else {
+            const [collection, indexText, field] = key.split(':');
+            const target = data?.[collection]?.[Number(indexText)];
+            if (target) target[field] = out;
+          }
+        }
+      } else {
+        data = JSON.parse(await FileSystem.readAsStringAsync(asset.uri));
+      }
+
+      // Некоторые версии экспортёра оборачивали AppData в data/payload.
+      if (data && !Array.isArray(data.students)) {
+        const wrapped = data.data || data.payload || data.appData || data.backup;
+        if (wrapped && Array.isArray(wrapped.students)) data = wrapped;
+      }
+
+      // Формат «Формула» (JSON v2/v3 или ZIP).
+      if (data.app === 'formula-driving-school' && Array.isArray(data.students) && Array.isArray(data.slots)) {
+        Alert.alert('Восстановить данные?', 'Текущие данные будут заменены данными из выбранной копии.', [
+          { text: 'Отмена', style: 'cancel' },
+          { text: 'Восстановить', style: 'destructive', onPress: async () => {
+            await applyRestoredData(data);
+            Alert.alert('Готово', 'Данные «Формулы» восстановлены.');
+          }}
+        ]);
         return;
       }
 
-      Alert.alert(
-        'Восстановить данные?',
-        'Текущие данные будут заменены данными из выбранной копии.',
-        [
-          { text: 'Отмена', style: 'cancel' },
-          {
-            text: 'Восстановить',
-            style: 'destructive',
-            onPress: async () => {
-              const restored = {
-                students: data.students,
-                trash: Array.isArray(data.trash) ? data.trash : [],
-                slots: data.slots,
-                schedulePublished: !!data.schedulePublished,
-                workStart: data.workStart || '08:00',
-                workEnd: data.workEnd || '20:00',
-                transactions: Array.isArray(data.transactions)
-                  ? data.transactions
-                  : []
-              };
-
-              await AsyncStorage.setItem(
-                STORAGE_KEY,
-                JSON.stringify(restored)
-              );
-
-              setStudents(restored.students);
-              setTrash(restored.trash);
-              setSlots(restored.slots);
-              setSchedulePublished(restored.schedulePublished);
-              setWorkStart(restored.workStart);
-              setWorkEnd(restored.workEnd);
-              setTransactions(restored.transactions);
-
-              Alert.alert(
-                'Готово',
-                'Данные успешно восстановлены.'
-              );
-            }
-          }
-        ]
-      );
+      // Совместимость с ZIP-резервными копиями «Моей автошколы».
+      if (!Array.isArray(data.students)) {
+        const keys = data && typeof data === 'object' ? Object.keys(data).slice(0, 12).join(', ') : typeof data;
+        throw new Error(`Не удалось распознать резервную копию «Моей автошколы». В data.json нет списка students (поля: ${keys || 'пусто'}).`);
+      }
+      // В ранних выпусках некоторые коллекции могли отсутствовать.
+      const oldPayments = Array.isArray(data.payments) ? data.payments : [];
+      const oldExpenses = Array.isArray(data.expenses) ? data.expenses : [];
+      const oldAppointments = Array.isArray(data.appointments) ? data.appointments : [];
+      const oldWorkSlots = Array.isArray(data.workSlots) ? data.workSlots : [];
+      const oldInstructors = Array.isArray(data.instructors) ? data.instructors : [];
+      const instructorName = id => {
+        const item = oldInstructors.find(x => String(x.id) === String(id));
+        return item?.fullName || item?.name || '';
+      };
+      const oldStudents = data.students.map((s, i) => ({
+        id: String(s.id || `import-student-${i}`),
+        name: s.fullName || s.name || 'Ученик без имени',
+        phone: s.phone || '', group: s.group || '',
+        photo: s.photoUri || s.photo || null,
+        packageLessons: Number(s.packageLessons || 25),
+        completedLessons: Number(s.completedLessons || 0),
+        paid: Number(s.paid || 0), price: Number(s.price || 0),
+        comment: s.comment || '', instructorId: s.instructorId || '',
+        methodistId: s.methodistId || '', legacyData: s
+      }));
+      const oldTrash = oldStudents.filter(s => data.students.find(x => String(x.id) === s.id)?.deletedAt)
+        .map(s => ({ ...s, deletedAt: Date.now() }));
+      const activeStudents = oldStudents.filter(s => !data.students.find(x => String(x.id) === s.id)?.deletedAt);
+      const studentIds = new Set(oldStudents.map(s => s.id));
+      const migratedSlots = [];
+      for (const [i, a] of oldAppointments.entries()) {
+        if (!a.date || !a.time || !/^\d{4}-\d{2}-\d{2}$/.test(a.date)) continue;
+        const start = parseTime(a.time);
+        if (start === null) continue;
+        const statusText = String(a.status || '').toLowerCase();
+        const status = statusText.includes('прогул') ? 'прогул' : statusText.includes('провед') ? 'done' : statusText.includes('отмен') ? 'free' : (a.studentId ? 'booked' : 'free');
+        const instructor = instructorName(a.instructorId) || a.instructorName || '';
+        migratedSlots.push({
+          id: String(a.id || `import-appointment-${i}`), date: a.date,
+          start, end: start + DURATION, instructor,
+          comment: a.note || '', studentId: studentIds.has(String(a.studentId)) ? String(a.studentId) : null,
+          status
+        });
+      }
+      // Work slots without an appointment become free calendar slots.
+      for (const [i, w] of oldWorkSlots.entries()) {
+        if (!w.date || !w.time || migratedSlots.some(x => x.date === w.date && x.start === parseTime(w.time) && x.instructor === instructorName(w.instructorId))) continue;
+        const start = parseTime(w.time); if (start === null) continue;
+        migratedSlots.push({ id: String(w.id || `import-work-${i}`), date: w.date, start, end: start + DURATION, instructor: instructorName(w.instructorId), comment: '', studentId: null, status: 'free' });
+      }
+      const migratedTransactions = [
+        ...oldPayments.map((p, i) => ({ id: String(p.id || `import-payment-${i}`), type: 'income', amount: Number(p.amount || 0), note: [p.studentName, p.note, p.method].filter(Boolean).join(' · '), date: p.date || keyOf(new Date()), createdAt: Date.now(), studentId: p.studentId || null, instructorId: p.instructorId || '', instructorName: p.instructorName || instructorName(p.instructorId), legacyData: p })),
+        ...oldExpenses.map((e, i) => ({ id: String(e.id || `import-expense-${i}`), type: 'expense', amount: Number(e.amount || 0), note: [e.category, e.note].filter(Boolean).join(' · '), date: e.date || keyOf(new Date()), createdAt: Date.now(), legacyData: e }))
+      ];
+      const migrated = {
+        students: activeStudents, trash: oldTrash, slots: migratedSlots,
+        schedulePublished: false, workStart: '08:00', workEnd: '20:00',
+        transactions: migratedTransactions,
+        legacyData: { school: data.school || {}, dailyCash: data.dailyCash || [], activityLog: data.activityLog || [], messages: data.messages || [], legacyImport150Done: !!data.legacyImport150Done },
+        instructors: oldInstructors.map((x, i) => ({ id: String(x.id || `import-instructor-${i}`), name: x.fullName || x.name || 'Инструктор', phone: x.phone || '', photoUri: x.photoUri || null, car: x.car || '', plate: x.plate || '' })),
+        methodists: (Array.isArray(data.methodists) ? data.methodists : []).map((x, i) => ({ id: String(x.id || `import-methodist-${i}`), name: x.fullName || x.name || 'Методист', phone: x.phone || '', photoUri: x.photoUri || null })),
+        vehicles: Array.isArray(data.vehicles) ? data.vehicles : [], records: Array.isArray(data.records) ? data.records : []
+      };
+      Alert.alert('Импорт из «Моей автошколы»',
+        `Найдено учеников: ${activeStudents.length}\nЗаписей в корзине: ${oldTrash.length}\nЗанятий календаря: ${migratedSlots.length}\nФинансовых операций: ${migratedTransactions.length}\n\nТекущие данные «Формулы» будут заменены.`, [
+        { text: 'Отмена', style: 'cancel' },
+        { text: 'Импортировать', style: 'destructive', onPress: async () => {
+          await applyRestoredData(migrated);
+          Alert.alert('Импорт завершён', 'Ученики, занятия, платежи, расходы, инструкторы и доступные фотографии перенесены.');
+        }}
+      ]);
     } catch (error) {
-      Alert.alert(
-        'Ошибка восстановления',
-        'Не удалось прочитать выбранный файл.'
-      );
+      console.warn('Restore/import error:', error);
+      Alert.alert('Ошибка восстановления', error?.message || 'Не удалось прочитать выбранный файл.');
     }
   };
 
-  // Добавление операции в кассу или расходы
+  const getStudentInstructor = student => {
+    if (!student?.instructorId) return null;
+    return instructorRecords.find(x => String(x.id) === String(student.instructorId)) ||
+      instructorRecords.find(x => (x.name || x.fullName) === student.instructorId) || null;
+  };
+
+  const selectedPaymentStudent = students.find(x => x.id === paymentStudentId);
+
+  // Добавление операции в кассу или расходы. Поступление обязательно связано с учеником и его инструктором.
   const addTransaction = type => {
     const amount = Number(
       String(transactionAmount).replace(',', '.')
@@ -767,119 +924,141 @@ export default function App() {
       return;
     }
 
+    let paymentStudent = null;
+    let assignedInstructor = null;
+    if (type === 'income') {
+      paymentStudent = students.find(x => x.id === paymentStudentId);
+      if (!paymentStudent) {
+        Alert.alert('Выберите ученика', 'Поступление необходимо привязать к карточке ученика.');
+        return;
+      }
+      assignedInstructor = getStudentInstructor(paymentStudent);
+      if (!assignedInstructor) {
+        Alert.alert('Не назначен инструктор', `У ученика «${paymentStudent.name}» не назначен инструктор. Сначала назначьте инструктора в карточке ученика.`);
+        return;
+      }
+    }
+
     const item = {
-      id: String(Date.now()),
-      type,
-      amount,
-      note: transactionNote.trim(),
-      date: keyOf(new Date()),
-      createdAt: Date.now()
+      id: String(Date.now()), type, amount,
+      note: transactionNote.trim() || (paymentStudent ? `Оплата от ${paymentStudent.name}` : ''),
+      date: keyOf(new Date()), createdAt: Date.now(),
+      ...(paymentStudent ? { studentId: paymentStudent.id, instructorId: assignedInstructor.id, instructorName: assignedInstructor.name || assignedInstructor.fullName } : {})
     };
 
     setTransactions(prev => [item, ...prev]);
+    if (paymentStudent) {
+      setStudents(prev => prev.map(x => x.id === paymentStudent.id ? { ...x, paid: Number(x.paid || 0) + amount } : x));
+      setStudentDetails(prev => prev?.id === paymentStudent.id ? { ...prev, paid: Number(prev.paid || 0) + amount } : prev);
+    }
+    setPaymentStudentId('');
     setTransactionAmount('');
     setTransactionNote('');
   };
 
-  // Касса и расходы
+  const saveTransactionEdit = () => {
+    if (!editingTransaction) return;
+    const nextAmount = Number(String(editingTransactionAmount).replace(',', '.'));
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0) { Alert.alert('Проверьте сумму', 'Введите сумму больше нуля.'); return; }
+    const oldAmount = Number(editingTransaction.amount || 0);
+    setTransactions(prev => prev.map(x => x.id === editingTransaction.id ? { ...x, amount: nextAmount } : x));
+    if (editingTransaction.type === 'income' && editingTransaction.studentId) {
+      setStudents(prev => prev.map(st => st.id === editingTransaction.studentId ? { ...st, paid: Math.max(0, Number(st.paid || 0) + nextAmount - oldAmount) } : st));
+      setStudentDetails(prev => prev?.id === editingTransaction.studentId ? { ...prev, paid: Math.max(0, Number(prev.paid || 0) + nextAmount - oldAmount) } : prev);
+    }
+    setEditingTransaction(null); setEditingTransactionAmount('');
+  };
+
+  // Касса каждого инструктора ведётся отдельно; общий экран показывает сводный список, а не общую кассу.
   const renderFinance = type => {
-    const rows = transactions.filter(t => t.type === type);
-    const total = rows.reduce(
-      (sum, t) => sum + Number(t.amount || 0),
-      0
-    );
+    const rowsAll = transactions.filter(t => t.type === type);
+    const chosenCashInstructor = instructorRecords.find(x => (x.name || x.fullName) === cashInstructorFilter);
+    const rows = type === 'income' && cashInstructorFilter !== 'Все'
+      ? rowsAll.filter(t => (chosenCashInstructor && String(t.instructorId || '') === String(chosenCashInstructor.id)) || (t.instructorName || '') === cashInstructorFilter)
+      : rowsAll;
+    const total = rows.reduce((sum, t) => sum + Number(t.amount || 0), 0);
+
+    const removeTransaction = item => Alert.alert('Удалить платёж?', 'Сумма будет вычтена из оплаты ученика и из кассы инструктора.', [
+      { text: 'Отмена', style: 'cancel' },
+      { text: 'Удалить', style: 'destructive', onPress: () => {
+        setTransactions(prev => prev.filter(x => x.id !== item.id));
+        if (item.type === 'income' && item.studentId) {
+          setStudents(prev => prev.map(st => st.id === item.studentId ? { ...st, paid: Math.max(0, Number(st.paid || 0) - Number(item.amount || 0)) } : st));
+          setStudentDetails(prev => prev?.id === item.studentId ? { ...prev, paid: Math.max(0, Number(prev.paid || 0) - Number(item.amount || 0)) } : prev);
+        }
+      }}
+    ]);
 
     return (
       <View style={styles.content}>
-        <Text style={styles.sectionTitle}>
-          {type === 'income' ? 'Касса' : 'Расходы'}
-        </Text>
-
+        <Text style={styles.sectionTitle}>{type === 'income' ? 'Кассы инструкторов' : 'Расходы'}</Text>
+        {type === 'income' && <>
+          <Text style={styles.mutedParagraph}>Каждое поступление записывается в кассу инструктора, назначенного ученику.</Text>
+          <View style={styles.filterRow}>
+            {['Все', ...instructorRecords.map(x => x.name || x.fullName).filter(Boolean)].map(name => (
+              <TouchableOpacity key={name} style={[styles.filterChip, cashInstructorFilter === name && styles.filterChipActive]} onPress={() => setCashInstructorFilter(name)}>
+                <Text style={styles.filterChipText}>{name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </>}
         <View style={styles.formCard}>
+          {type === 'income' && <>
+            <Text style={styles.fieldLabel}>Ученик</Text>
+            <TouchableOpacity style={styles.input} onPress={() => setPaymentStudentPicker(true)}>
+              <Text style={{color: selectedPaymentStudent ? C.white : C.muted}}>{selectedPaymentStudent?.name || 'Выбрать ученика'}</Text>
+            </TouchableOpacity>
+            {!!selectedPaymentStudent && <Text style={styles.studentDetail}>Инструктор: {getStudentInstructor(selectedPaymentStudent)?.name || 'Не назначен'}</Text>}
+          </>}
           <Text style={styles.fieldLabel}>Сумма, ₽</Text>
-
-          <TextInput
-            style={styles.input}
-            value={transactionAmount}
-            onChangeText={setTransactionAmount}
-            keyboardType="decimal-pad"
-            placeholder="Например, 1500"
-            placeholderTextColor={C.muted}
-          />
-
+          <TextInput style={styles.input} value={transactionAmount} onChangeText={setTransactionAmount} keyboardType="decimal-pad" placeholder="Например, 1500" placeholderTextColor={C.muted}/>
           <Text style={styles.fieldLabel}>Комментарий</Text>
-
-          <TextInput
-            style={styles.input}
-            value={transactionNote}
-            onChangeText={setTransactionNote}
-            placeholder="За что платёж или расход"
-            placeholderTextColor={C.muted}
-          />
-
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={() => addTransaction(type)}
-          >
-            <Text style={styles.primaryButtonText}>
-              {type === 'income'
-                ? '＋ Добавить поступление'
-                : '－ Добавить расход'}
-            </Text>
+          <TextInput style={styles.input} value={transactionNote} onChangeText={setTransactionNote} placeholder="За что платёж или расход" placeholderTextColor={C.muted}/>
+          <TouchableOpacity style={styles.primaryButton} onPress={() => addTransaction(type)}>
+            <Text style={styles.primaryButtonText}>{type === 'income' ? '＋ Принять оплату' : '－ Добавить расход'}</Text>
           </TouchableOpacity>
         </View>
-
         <View style={styles.trashInfo}>
-          <Text style={styles.trashInfoTitle}>
-            Итого: {total.toLocaleString('ru-RU')} ₽
-          </Text>
-          <Text style={styles.trashInfoText}>
-            Записей: {rows.length}
-          </Text>
+          <Text style={styles.trashInfoTitle}>Итого: {total.toLocaleString('ru-RU')} ₽</Text>
+          <Text style={styles.trashInfoText}>Записей: {rows.length}</Text>
         </View>
-
-        {rows.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyTitle}>
-              Записей пока нет
-            </Text>
-            <Text style={styles.emptyHint}>
-              Добавьте первую операцию выше.
-            </Text>
-          </View>
-        ) : (
-          rows.map(item => (
-            <View key={item.id} style={styles.trashCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.studentName}>
-                  {item.note ||
-                    (type === 'income'
-                      ? 'Поступление'
-                      : 'Расход')}
-                </Text>
-                <Text style={styles.studentDetail}>
-                  {item.date}
-                </Text>
-              </View>
-
-              <Text
-                style={[
-                  styles.studentName,
-                  {
-                    color: type === 'income'
-                      ? C.green
-                      : C.red
-                  }
-                ]}
-              >
-                {type === 'income' ? '+' : '−'}
-                {Number(item.amount).toLocaleString('ru-RU')} ₽
-              </Text>
+        {rows.length === 0 ? <View style={styles.emptyBox}><Text style={styles.emptyTitle}>Записей пока нет</Text><Text style={styles.emptyHint}>Добавьте первую операцию выше.</Text></View> : rows.map(item => (
+          <View key={item.id} style={styles.trashCard}>
+            <View style={{flex:1}}>
+              <Text style={styles.studentName}>{item.note || (type === 'income' ? 'Поступление' : 'Расход')}</Text>
+              <Text style={styles.studentDetail}>{item.date}{item.instructorName ? ` · ${item.instructorName}` : ''}</Text>
+              {!!item.studentId && <Text style={styles.studentDetail}>{students.find(x => x.id === item.studentId)?.name || 'Ученик'}</Text>}
             </View>
-          ))
-        )}
+            <Text style={[styles.studentName,{color:type === 'income' ? C.green : C.red}]}>{type === 'income' ? '+' : '−'}{Number(item.amount).toLocaleString('ru-RU')} ₽</Text>
+            <View style={{alignItems:'flex-end',gap:7}}>{item.type === 'income' && <TouchableOpacity onPress={() => {setEditingTransaction(item);setEditingTransactionAmount(String(item.amount));}}><Text style={styles.slotActionText}>Изменить</Text></TouchableOpacity>}<TouchableOpacity onPress={() => removeTransaction(item)}><Text style={styles.slotDeleteText}>Удалить</Text></TouchableOpacity></View>
+          </View>
+        ))}
       </View>
     );
+  };
+
+  const renderReports = () => {
+    const income = transactions.filter(x => x.type === 'income').reduce((n, x) => n + Number(x.amount || 0), 0);
+    const expense = transactions.filter(x => x.type === 'expense').reduce((n, x) => n + Number(x.amount || 0), 0);
+    const debt = students.reduce((n, x) => n + Math.max(0, Number(x.price || 0) - Number(x.paid || 0)), 0);
+    const done = slots.filter(x => x.status === 'done').length;
+    const missed = slots.filter(x => x.status === 'прогул').length;
+    const booked = slots.filter(x => x.status === 'booked').length;
+    const metrics = [
+      ['Ученики', students.length], ['Инструкторы', instructors.length],
+      ['Занятия проведены', done], ['Запланированы', booked], ['Прогулы', missed],
+      ['Поступления', `${income.toLocaleString('ru-RU')} ₽`],
+      ['Расходы', `${expense.toLocaleString('ru-RU')} ₽`],
+      ['Баланс', `${(income - expense).toLocaleString('ru-RU')} ₽`],
+      ['Общая задолженность', `${debt.toLocaleString('ru-RU')} ₽`]
+    ];
+    return <View style={styles.content}>
+      <Text style={styles.sectionTitle}>Отчёты автошколы</Text>
+      <View style={styles.dashboard}>{metrics.map(([label, value]) => <View key={label} style={styles.dashboardCard}><Text style={styles.dashboardNumber}>{value}</Text><Text style={styles.dashboardLabel}>{label}</Text></View>)}</View>
+      <Text style={styles.mutedParagraph}>Показатели рассчитываются по текущим карточкам учеников, календарю и финансовым операциям.</Text>
+      <TouchableOpacity style={styles.secondaryButton} onPress={() => changeScreen('Касса')}><Text style={styles.secondaryButtonText}>Открыть кассу</Text></TouchableOpacity>
+      <TouchableOpacity style={styles.secondaryButton} onPress={() => changeScreen('Расходы')}><Text style={styles.secondaryButtonText}>Открыть расходы</Text></TouchableOpacity>
+    </View>;
   };
 
   // Настройки и резервное копирование
@@ -892,9 +1071,12 @@ export default function App() {
           Резервное копирование
         </Text>
 
+        {!!legacyData.school?.fullName && <Text style={styles.studentDetail}>Автошкола: {legacyData.school.fullName}</Text>}
+        {!!legacyData.school?.phone && <Text style={styles.studentDetail}>Телефон: {legacyData.school.phone}</Text>}
         <Text style={styles.mutedParagraph}>
-          В копию входят ученики, корзина, календарь,
-          рабочее время, касса и расходы.
+          ZIP-копия сохраняет учеников, фотографии, корзину, календарь,
+          рабочее время, кассу, расходы и справочники. Можно восстановить
+          копию «Формулы» или импортировать ZIP из «Моей автошколы».
         </Text>
 
         <TouchableOpacity
@@ -911,7 +1093,7 @@ export default function App() {
           onPress={restoreBackup}
         >
           <Text style={styles.secondaryButtonText}>
-            Восстановить из копии
+            Восстановить / импортировать ZIP
           </Text>
         </TouchableOpacity>
       </View>
@@ -1050,6 +1232,26 @@ export default function App() {
               placeholder="Номер или название группы"
               placeholderTextColor={C.muted}
             />
+
+            <Text style={styles.fieldLabel}>Всего занятий по пакету (шт.)</Text>
+            <TextInput style={styles.input} value={studentLessons} onChangeText={setStudentLessons} keyboardType="numeric" placeholder="25" placeholderTextColor={C.muted}/>
+            <Text style={styles.fieldLabel}>Проведено занятий (шт.)</Text>
+            <TextInput style={styles.input} value={studentCompletedLessons} onChangeText={setStudentCompletedLessons} keyboardType="numeric" placeholder="0" placeholderTextColor={C.muted}/>
+            <Text style={styles.studentDetail}>Осталось занятий (шт.): {Math.max(0, Number(studentLessons || 0) - Number(studentCompletedLessons || 0))}</Text>
+            <Text style={styles.fieldLabel}>Полная стоимость обучения (₽)</Text>
+            <TextInput style={styles.input} value={studentPrice} onChangeText={setStudentPrice} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={C.muted}/>
+            <Text style={styles.fieldLabel}>Уже оплачено (₽)</Text>
+            <Text style={styles.input}>{Number(students.find(s => s.id === editingStudentId)?.paid ?? studentPaid ?? 0).toLocaleString('ru-RU')} ₽ — сумма обновляется из кассы</Text>
+            <Text style={styles.fieldLabel}>Дата начала</Text>
+            <TextInput style={styles.input} value={studentStartDate} onChangeText={setStudentStartDate} placeholder="ГГГГ-ММ-ДД" placeholderTextColor={C.muted}/>
+            <Text style={styles.fieldLabel}>Дата окончания</Text>
+            <TextInput style={styles.input} value={studentEndDate} onChangeText={setStudentEndDate} placeholder="ГГГГ-ММ-ДД" placeholderTextColor={C.muted}/>
+            <Text style={styles.fieldLabel}>Инструктор</Text>
+            <TouchableOpacity style={styles.input} onPress={() => setInstructorPickerOpen(true)}><Text style={{color: studentInstructor ? C.white : C.muted}}>{instructorRecords.find(x => String(x.id) === String(studentInstructor))?.name || instructorRecords.find(x => (x.name || x.fullName) === studentInstructor)?.name || instructorRecords.find(x => (x.name || x.fullName) === studentInstructor)?.fullName || 'Выбрать инструктора'}</Text></TouchableOpacity>
+            <Text style={styles.fieldLabel}>Методист</Text>
+            <TextInput style={styles.input} value={studentMethodist} onChangeText={setStudentMethodist} placeholder="ID или имя методиста" placeholderTextColor={C.muted}/>
+            <Text style={styles.fieldLabel}>Комментарий</Text>
+            <TextInput style={styles.input} value={studentComment} onChangeText={setStudentComment} placeholder="Примечание по ученику" placeholderTextColor={C.muted}/>
 
             <TouchableOpacity
               style={styles.primaryButton}
@@ -1481,6 +1683,16 @@ export default function App() {
                   Группа: {student.group}
                 </Text>
               )}
+              {student.packageLessons ? (
+                <Text style={styles.studentDetail}>
+                  Осталось: {Math.max(0, Number(student.packageLessons || 0) - Number(student.completedLessons || 0))} занятий
+                </Text>
+              ) : null}
+              {Number(student.price || 0) > 0 ? (
+                <Text style={[styles.studentDetail, { color: Number(student.price || 0) - Number(student.paid || 0) > 0 ? C.red : C.green }]}>
+                  Долг: {Math.max(0, Number(student.price || 0) - Number(student.paid || 0)).toLocaleString('ru-RU')} ₽
+                </Text>
+              ) : null}
 
               <TouchableOpacity
                 style={styles.deleteStudentButton}
@@ -1883,30 +2095,58 @@ export default function App() {
   const renderInstructors = () => (
     <View style={styles.content}>
       <Text style={styles.sectionTitle}>Инструкторы</Text>
-
-      <Text style={styles.mutedParagraph}>
-        Инструкторы добавляются при создании занятия.
-        После добавления занятия имя появится в списке фильтров календаря.
-      </Text>
-
-      {instructors.map(name => (
-        <TouchableOpacity
-          key={name}
-          style={styles.homeLink}
-          onPress={() => {
-            setInstructorFilter(name);
-            setScreen('Календарь занятий');
-          }}
-        >
-          <Text style={styles.homeLinkText}>{name}</Text>
-          <Text style={styles.homeLinkArrow}>›</Text>
-        </TouchableOpacity>
+      <Text style={styles.mutedParagraph}>Справочник инструкторов используется при создании и фильтрации расписания.</Text>
+      {instructorRecords.map(item => (
+        <View key={item.id} style={styles.trashCard}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.studentName}>{item.name || item.fullName}</Text>
+            {!!item.phone && <Text style={styles.studentDetail}>{item.phone}</Text>}
+            {!!item.car && <Text style={styles.studentDetail}>{item.car} {item.plate || ''}</Text>}
+          </View>
+          <TouchableOpacity onPress={() => { setInstructorFilter(item.name || item.fullName); setScreen('Календарь занятий'); }}>
+            <Text style={styles.slotActionText}>Расписание</Text>
+          </TouchableOpacity>
+        </View>
       ))}
+      {instructorRecords.length === 0 && <View style={styles.emptyBox}><Text style={styles.emptyTitle}>Справочник пуст</Text><Text style={styles.emptyHint}>Добавьте имя инструктора при создании первого слота календаря.</Text></View>}
+      <TouchableOpacity style={styles.primaryButton} onPress={() => changeScreen('Календарь занятий')}><Text style={styles.primaryButtonText}>＋ Добавить через календарь</Text></TouchableOpacity>
     </View>
   );
 
+  const addDirectoryRecord = () => {
+    if (!directoryName.trim()) { Alert.alert('Введите название', 'Заполните имя или название записи.'); return; }
+    const item = { id: `record-${Date.now()}`, name: directoryName.trim(), phone: directoryPhone.trim(), note: directoryNote.trim(), createdAt: Date.now() };
+    if (screen === 'Методисты') setMethodistRecords(prev => [...prev, item]);
+    else if (screen === 'Автомобили') setVehicles(prev => [...prev, item]);
+    else setSchoolRecords(prev => [...prev, { ...item, title: item.name, kind: screen === 'Экзамены' ? 'Экзамен' : 'Документ', date: keyOf(new Date()), status: 'Запланировано' }]);
+    setDirectoryName(''); setDirectoryPhone(''); setDirectoryNote('');
+  };
+
+  const renderDirectory = () => {
+    const isMethodist = screen === 'Методисты';
+    const isVehicle = screen === 'Автомобили';
+    const list = isMethodist ? methodistRecords : isVehicle ? vehicles : schoolRecords.filter(x => screen === 'Экзамены' ? x.kind === 'Экзамен' : x.kind !== 'Экзамен');
+    return (
+      <View style={styles.content}>
+        <Text style={styles.sectionTitle}>{screen}</Text>
+        <View style={styles.formCard}>
+          <Text style={styles.fieldLabel}>{isVehicle ? 'Название автомобиля' : screen === 'Документы' || screen === 'Экзамены' ? 'Название записи' : 'ФИО'}</Text>
+          <TextInput style={styles.input} value={directoryName} onChangeText={setDirectoryName} placeholder={isVehicle ? 'Марка и модель' : 'Введите название'} placeholderTextColor={C.muted}/>
+          {!isVehicle && screen !== 'Документы' && screen !== 'Экзамены' && <><Text style={styles.fieldLabel}>Телефон</Text><TextInput style={styles.input} value={directoryPhone} onChangeText={setDirectoryPhone} keyboardType="phone-pad" placeholder="Телефон" placeholderTextColor={C.muted}/></>}
+          <Text style={styles.fieldLabel}>Комментарий</Text>
+          <TextInput style={styles.input} value={directoryNote} onChangeText={setDirectoryNote} placeholder="Дополнительная информация" placeholderTextColor={C.muted}/>
+          <TouchableOpacity style={styles.primaryButton} onPress={addDirectoryRecord}><Text style={styles.primaryButtonText}>＋ Добавить</Text></TouchableOpacity>
+        </View>
+        {list.map(item => <View key={item.id} style={styles.trashCard}><View style={{flex:1}}><Text style={styles.studentName}>{item.name || item.fullName || item.title}</Text>{!!item.phone && <Text style={styles.studentDetail}>{item.phone}</Text>}{!!(item.note || item.description) && <Text style={styles.studentDetail}>{item.note || item.description}</Text>}</View><TouchableOpacity onPress={() => Alert.alert('Удалить запись?', 'Запись будет удалена.', [{text:'Отмена',style:'cancel'},{text:'Удалить',style:'destructive',onPress:()=>{if(isMethodist)setMethodistRecords(prev=>prev.filter(x=>x.id!==item.id));else if(isVehicle)setVehicles(prev=>prev.filter(x=>x.id!==item.id));else setSchoolRecords(prev=>prev.filter(x=>x.id!==item.id));}}])}><Text style={styles.slotDeleteText}>Удалить</Text></TouchableOpacity></View>)}
+        {list.length === 0 && <Text style={styles.mutedParagraph}>Записей пока нет.</Text>}
+      </View>
+    );
+  };
+
   // Детальная карточка ученика
-  const renderStudentDetails = () => (
+  const renderStudentDetails = () => {
+    const detailStudent = studentDetails ? (students.find(s => s.id === studentDetails.id) || studentDetails) : null;
+    return (
     <Modal
       visible={!!studentDetails}
       transparent
@@ -1915,35 +2155,47 @@ export default function App() {
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalCard}>
-          {studentDetails && (
+          {detailStudent && (
             <>
-              {studentDetails.photo ? (
+              {detailStudent.photo ? (
                 <Image
-                  source={{ uri: studentDetails.photo }}
+                  source={{ uri: detailStudent.photo }}
                   style={styles.detailsPhoto}
                   resizeMode="contain"
                 />
               ) : null}
 
               <Text style={styles.modalTitle}>
-                {studentDetails.name}
+                {detailStudent.name}
               </Text>
 
-              {!!studentDetails.phone && (
+              {!!detailStudent.phone && (
                 <Text style={styles.studentDetail}>
-                  Телефон: {studentDetails.phone}
+                  Телефон: {detailStudent.phone}
                 </Text>
               )}
 
-              {!!studentDetails.group && (
+              {!!detailStudent.group && (
                 <Text style={styles.studentDetail}>
-                  Группа: {studentDetails.group}
+                  Группа: {detailStudent.group}
                 </Text>
               )}
+              <Text style={styles.studentDetail}>
+                Всего занятий по пакету: {detailStudent.packageLessons || 25} · Проведено занятий: {detailStudent.completedLessons || 0} · Осталось занятий: {Math.max(0, Number(detailStudent.packageLessons || 0) - Number(detailStudent.completedLessons || 0))}
+              </Text>
+              <Text style={styles.studentDetail}>
+                Полная стоимость: {Number(detailStudent.price || 0).toLocaleString('ru-RU')} ₽ · Уже оплачено: {Number(detailStudent.paid || 0).toLocaleString('ru-RU')} ₽ · Долг: {Math.max(0, Number(detailStudent.price || 0) - Number(detailStudent.paid || 0)).toLocaleString('ru-RU')} ₽
+              </Text>
+              <Text style={styles.studentDetail}>Инструктор: {instructorRecords.find(x => String(x.id) === String(detailStudent.instructorId))?.name || instructorRecords.find(x => (x.name || x.fullName) === detailStudent.instructorId)?.name || detailStudent.instructorId || 'Не назначен'}</Text>
+              {!!detailStudent.comment && <Text style={styles.studentDetail}>Комментарий: {detailStudent.comment}</Text>}
+              <Text style={styles.fieldLabel}>Платежи</Text>
+              {transactions.filter(t => t.type === 'income' && (t.studentId === detailStudent.id || (!t.studentId && (t.note || '').includes(detailStudent.name)))).map(t => (
+                <Text key={t.id} style={styles.studentDetail}>{t.date} · {Number(t.amount || 0).toLocaleString('ru-RU')} ₽ · {t.note}</Text>
+              ))}
 
               <TouchableOpacity
                 style={styles.primaryButton}
-                onPress={() => openEditStudent(studentDetails)}
+                onPress={() => openEditStudent(detailStudent)}
               >
                 <Text style={styles.primaryButtonText}>
                   Редактировать
@@ -1952,7 +2204,7 @@ export default function App() {
 
               <TouchableOpacity
                 style={styles.deleteStudentButton}
-                onPress={() => moveStudentToTrash(studentDetails)}
+                onPress={() => moveStudentToTrash(detailStudent)}
               >
                 <Text style={styles.deleteStudentText}>
                   Удалить в корзину
@@ -1969,6 +2221,50 @@ export default function App() {
           </TouchableOpacity>
         </View>
       </View>
+    </Modal>
+  );
+  };
+
+  const renderInstructorPicker = () => (
+    <Modal visible={instructorPickerOpen} transparent animationType="fade" onRequestClose={() => setInstructorPickerOpen(false)}>
+      <View style={styles.modalOverlay}><View style={styles.modalCard}>
+        <Text style={styles.modalTitle}>Выберите инструктора</Text>
+        <ScrollView style={{maxHeight:360}}>
+          {instructorRecords.map(item => <TouchableOpacity key={item.id} style={styles.trashCard} onPress={() => {setStudentInstructor(String(item.id));setInstructorPickerOpen(false);}}>
+            <Text style={styles.studentName}>{item.name || item.fullName}</Text>
+          </TouchableOpacity>)}
+          {instructorRecords.length === 0 && <Text style={styles.studentDetail}>Список инструкторов пока пуст. Добавьте инструктора через календарь.</Text>}
+        </ScrollView>
+        <TouchableOpacity style={styles.secondaryButton} onPress={() => {setStudentInstructor('');setInstructorPickerOpen(false);}}><Text style={styles.secondaryButtonText}>Без инструктора</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.cancelButton} onPress={() => setInstructorPickerOpen(false)}><Text style={styles.cancelText}>Закрыть</Text></TouchableOpacity>
+      </View></View>
+    </Modal>
+  );
+
+  const renderPaymentStudentPicker = () => (
+    <Modal visible={paymentStudentPicker} transparent animationType="slide" onRequestClose={() => setPaymentStudentPicker(false)}>
+      <View style={styles.modalOverlay}><View style={styles.modalCard}>
+        <Text style={styles.modalTitle}>Выберите ученика</Text>
+        <TextInput style={styles.input} value={paymentStudentSearch} onChangeText={setPaymentStudentSearch} placeholder="Поиск по ФИО" placeholderTextColor={C.muted}/>
+        <ScrollView style={{maxHeight:380}}>
+          {sortStudents(students).filter(x => x.name.toLowerCase().includes(paymentStudentSearch.toLowerCase())).map(item => <TouchableOpacity key={item.id} style={styles.trashCard} onPress={() => {setPaymentStudentId(item.id);setPaymentStudentPicker(false);}}>
+            <View style={{flex:1}}><Text style={styles.studentName}>{item.name}</Text><Text style={styles.studentDetail}>Инструктор: {getStudentInstructor(item)?.name || 'Не назначен'}</Text></View>
+          </TouchableOpacity>)}
+        </ScrollView>
+        <TouchableOpacity style={styles.cancelButton} onPress={() => setPaymentStudentPicker(false)}><Text style={styles.cancelText}>Отмена</Text></TouchableOpacity>
+      </View></View>
+    </Modal>
+  );
+
+
+  const renderTransactionEditModal = () => (
+    <Modal visible={!!editingTransaction} transparent animationType="fade" onRequestClose={() => setEditingTransaction(null)}>
+      <View style={styles.modalOverlay}><View style={styles.modalCard}>
+        <Text style={styles.modalTitle}>Изменить сумму платежа</Text>
+        <TextInput style={styles.input} value={editingTransactionAmount} onChangeText={setEditingTransactionAmount} keyboardType="decimal-pad" placeholder="Сумма, ₽" placeholderTextColor={C.muted}/>
+        <TouchableOpacity style={styles.primaryButton} onPress={saveTransactionEdit}><Text style={styles.primaryButtonText}>Сохранить</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.cancelButton} onPress={() => setEditingTransaction(null)}><Text style={styles.cancelText}>Отмена</Text></TouchableOpacity>
+      </View></View>
     </Modal>
   );
 
@@ -1995,9 +2291,11 @@ export default function App() {
         {screen === 'Ученики' && renderStudents()}
         {screen === 'Корзина' && renderTrash()}
         {screen === 'Инструкторы' && renderInstructors()}
+        {['Методисты', 'Автомобили', 'Экзамены', 'Документы'].includes(screen) && renderDirectory()}
         {screen === 'Касса' && renderFinance('income')}
         {screen === 'Расходы' && renderFinance('expense')}
         {screen === 'Настройки' && renderSettings()}
+        {screen === 'Отчёты' && renderReports()}
 
         {![
           'Главная',
@@ -2005,9 +2303,14 @@ export default function App() {
           'Ученики',
           'Корзина',
           'Инструкторы',
+          'Методисты',
+          'Автомобили',
+          'Экзамены',
+          'Документы',
           'Касса',
           'Расходы',
-          'Настройки'
+          'Настройки',
+          'Отчёты'
         ].includes(screen) && renderOther()}
       </ScrollView>
 
@@ -2018,6 +2321,9 @@ export default function App() {
       {renderWorkModal()}
       {renderCopyModal()}
       {renderStudentDetails()}
+      {renderInstructorPicker()}
+      {renderPaymentStudentPicker()}
+      {renderTransactionEditModal()}
     </SafeAreaView>
   );
 }
