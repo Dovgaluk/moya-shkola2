@@ -24,7 +24,7 @@ const TRASH_DAYS = 180;
 const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000;
 
 const MENU = [
-  'Главная', 'Ученики', 'Корзина', 'Календарь занятий', 'Касса',
+  'Главная', 'Ученики', 'Архив', 'Корзина', 'Календарь занятий', 'Касса',
   'Расходы', 'Отчёты', 'Автомобили', 'Инструкторы',
   'Методисты', 'Экзамены', 'Документы', 'Настройки'
 ];
@@ -87,6 +87,7 @@ export default function App() {
   const [students, setStudents] = useState([]);
 
   const [trash, setTrash] = useState([]);
+  const [archivedStudents, setArchivedStudents] = useState([]);
   const [storageLoaded, setStorageLoaded] = useState(false);
 
   // Календарь и расписание
@@ -170,7 +171,14 @@ export default function App() {
           const data = JSON.parse(raw);
 
           if (Array.isArray(data.students)) {
-            setStudents(data.students);
+            const persistedArchive = Array.isArray(data.archivedStudents) ? data.archivedStudents : [];
+            const completed = data.students.filter(student =>
+              Number(student.packageLessons || 0) > 0 &&
+              Number(student.completedLessons || 0) >= Number(student.packageLessons || 0)
+            );
+            const completedIds = new Set(completed.map(student => student.id));
+            setStudents(data.students.filter(student => !completedIds.has(student.id)));
+            setArchivedStudents([...persistedArchive.filter(student => !completedIds.has(student.id)), ...completed]);
           }
 
           if (Array.isArray(data.trash)) {
@@ -228,6 +236,7 @@ export default function App() {
       JSON.stringify({
         students,
         trash,
+        archivedStudents,
         slots,
         schedulePublished,
         workStart,
@@ -248,6 +257,7 @@ export default function App() {
   }, [
     students,
     trash,
+    archivedStudents,
     slots,
     schedulePublished,
     workStart,
@@ -323,6 +333,7 @@ export default function App() {
   const studentNameOf = id =>
     students.find(s => s.id === id)?.name ||
     trash.find(s => s.id === id)?.name ||
+    archivedStudents.find(s => s.id === id)?.name ||
     '';
 
   const selectedDateLabel = formatDate(selectedDate);
@@ -335,6 +346,8 @@ export default function App() {
   const filteredStudents = sortedStudents.filter(s =>
     s.name.toLowerCase().includes(studentSearch.toLowerCase())
   );
+
+  const sortedArchivedStudents = useMemo(() => sortStudents(archivedStudents), [archivedStudents]);
 
   const sortedTrash = useMemo(
     () => [...trash].sort((a, b) => b.deletedAt - a.deletedAt),
@@ -407,7 +420,8 @@ export default function App() {
       return;
     }
 
-    const previous = students.find(s => s.id === editingStudentId) || {};
+    const previous = students.find(s => s.id === editingStudentId) ||
+      archivedStudents.find(s => s.id === editingStudentId) || {};
     const updatedStudent = {
       ...previous,
       id: editingStudentId || String(Date.now()),
@@ -423,20 +437,18 @@ export default function App() {
       instructorId: studentInstructor.trim(), methodistId: studentMethodist.trim()
     };
 
-    if (editingStudentId) {
-      setStudents(prev =>
-        sortStudents(prev.map(s =>
-          s.id === editingStudentId ? updatedStudent : s
-        ))
-      );
+    const isComplete = updatedStudent.packageLessons > 0 &&
+      updatedStudent.completedLessons >= updatedStudent.packageLessons;
+    setStudents(prev => {
+      const without = prev.filter(s => s.id !== updatedStudent.id);
+      return isComplete ? without : sortStudents([...without, updatedStudent]);
+    });
+    setArchivedStudents(prev => {
+      const without = prev.filter(s => s.id !== updatedStudent.id);
+      return isComplete ? sortStudents([...without, updatedStudent]) : without;
+    });
 
-      setStudentDetails(updatedStudent);
-    } else {
-      setStudents(prev =>
-        sortStudents([...prev, updatedStudent])
-      );
-    }
-
+    setStudentDetails(updatedStudent);
     setStudentModal(false);
     setEditingStudentId(null);
   };
@@ -455,6 +467,7 @@ export default function App() {
           style: 'destructive',
           onPress: () => {
             setStudents(prev => prev.filter(s => s.id !== student.id));
+            setArchivedStudents(prev => prev.filter(s => s.id !== student.id));
             setTrash(prev => [
               ...prev,
               { ...student, deletedAt: Date.now() }
@@ -468,45 +481,19 @@ export default function App() {
 
   const restoreStudent = student => {
     setTrash(prev => prev.filter(s => s.id !== student.id));
-
     const { deletedAt, ...restored } = student;
-
-    setStudents(prev =>
-      sortStudents([...prev, restored])
-    );
+    const complete = Number(restored.packageLessons || 0) > 0 &&
+      Number(restored.completedLessons || 0) >= Number(restored.packageLessons || 0);
+    if (complete) {
+      setArchivedStudents(prev => sortStudents([...prev.filter(s => s.id !== restored.id), restored]));
+      setStudents(prev => prev.filter(s => s.id !== restored.id));
+    } else {
+      setArchivedStudents(prev => prev.filter(s => s.id !== restored.id));
+      setStudents(prev => sortStudents([...prev.filter(s => s.id !== restored.id), restored]));
+    }
   };
 
-  const deleteStudentForever = student => {
-    Alert.alert(
-      'Удалить навсегда?',
-      `Карточка «${student.name}» будет удалена без возможности восстановления.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: () => {
-            setTrash(prev => prev.filter(s => s.id !== student.id));
-          }
-        }
-      ]
-    );
-  };
 
-  const clearTrash = () => {
-    Alert.alert(
-      'Очистить корзину?',
-      'Все записи будут удалены навсегда.',
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Очистить',
-          style: 'destructive',
-          onPress: () => setTrash([])
-        }
-      ]
-    );
-  };
 
   // Создание нового слота
   const openNewSlot = () => {
@@ -632,9 +619,24 @@ export default function App() {
     if (previousStatus === status) return;
     if (slot.studentId && (previousStatus === 'done' || status === 'done')) {
       const delta = status === 'done' ? 1 : -1;
-      setStudents(prev => prev.map(student => student.id === slot.studentId ? {
-        ...student, completedLessons: Math.max(0, Number(student.completedLessons || 0) + delta)
-      } : student));
+      const sourceStudent = students.find(student => student.id === slot.studentId) ||
+        archivedStudents.find(student => student.id === slot.studentId);
+      if (sourceStudent) {
+        const updated = {
+          ...sourceStudent,
+          completedLessons: Math.max(0, Number(sourceStudent.completedLessons || 0) + delta)
+        };
+        const complete = updated.packageLessons > 0 &&
+          updated.completedLessons >= updated.packageLessons;
+        setStudents(prev => {
+          const without = prev.filter(student => student.id !== updated.id);
+          return complete ? without : sortStudents([...without, updated]);
+        });
+        setArchivedStudents(prev => {
+          const without = prev.filter(student => student.id !== updated.id);
+          return complete ? sortStudents([...without, updated]) : without;
+        });
+      }
     }
     setSlots(prev => prev.map(s => s.id === slot.id ? { ...s, status } : s));
   };
@@ -719,7 +721,7 @@ export default function App() {
       const backup = {
         app: 'formula-driving-school', version: 3,
         createdAt: new Date().toISOString(),
-        students, trash, slots, schedulePublished, workStart, workEnd,
+        students, trash, archivedStudents, slots, schedulePublished, workStart, workEnd,
         transactions, instructors: instructorRecords, methodists: methodistRecords,
         vehicles, records: schoolRecords, legacyData
       };
@@ -727,6 +729,7 @@ export default function App() {
       const collections = [
         ['students', students, 'photo'],
         ['trash', trash, 'photo'],
+        ['archivedStudents', archivedStudents, 'photo'],
         ['instructors', instructorRecords, 'photoUri'],
         ['methodists', methodistRecords, 'photoUri'],
         ['vehicles', vehicles, 'photoUri']
@@ -759,9 +762,20 @@ export default function App() {
   };
 
   const applyRestoredData = async restored => {
+    const incomingStudents = Array.isArray(restored.students) ? restored.students : [];
+    const incomingArchive = Array.isArray(restored.archivedStudents) ? restored.archivedStudents : [];
+    const completedStudents = incomingStudents.filter(student =>
+      Number(student.packageLessons || 0) > 0 &&
+      Number(student.completedLessons || 0) >= Number(student.packageLessons || 0)
+    );
+    const completedIds = new Set(completedStudents.map(student => student.id));
     const normalized = {
-      students: Array.isArray(restored.students) ? restored.students : [],
+      students: incomingStudents.filter(student => !completedIds.has(student.id)),
       trash: Array.isArray(restored.trash) ? restored.trash : [],
+      archivedStudents: [
+        ...incomingArchive.filter(student => !completedIds.has(student.id)),
+        ...completedStudents
+      ],
       slots: Array.isArray(restored.slots) ? restored.slots : [],
       schedulePublished: !!restored.schedulePublished,
       workStart: restored.workStart || '08:00', workEnd: restored.workEnd || '20:00',
@@ -773,7 +787,7 @@ export default function App() {
       legacyData: restored.legacyData && typeof restored.legacyData === 'object' ? restored.legacyData : {}
     };
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-    setStudents(normalized.students); setTrash(normalized.trash); setSlots(normalized.slots);
+    setStudents(normalized.students); setTrash(normalized.trash); setArchivedStudents(normalized.archivedStudents); setSlots(normalized.slots);
     setSchedulePublished(normalized.schedulePublished); setWorkStart(normalized.workStart);
     setWorkEnd(normalized.workEnd); setTransactions(normalized.transactions);
     setInstructorRecords(normalized.instructors); setMethodistRecords(normalized.methodists);
@@ -869,7 +883,13 @@ export default function App() {
       }));
       const oldTrash = oldStudents.filter(s => data.students.find(x => String(x.id) === s.id)?.deletedAt)
         .map(s => ({ ...s, deletedAt: Date.now() }));
-      const activeStudents = oldStudents.filter(s => !data.students.find(x => String(x.id) === s.id)?.deletedAt);
+      const notDeletedStudents = oldStudents.filter(s => !data.students.find(x => String(x.id) === s.id)?.deletedAt);
+      const archivedStudents = notDeletedStudents.filter(s =>
+        Number(s.packageLessons || 0) > 0 &&
+        Number(s.completedLessons || 0) >= Number(s.packageLessons || 0)
+      );
+      const archivedIds = new Set(archivedStudents.map(s => s.id));
+      const activeStudents = notDeletedStudents.filter(s => !archivedIds.has(s.id));
       const studentIds = new Set(oldStudents.map(s => s.id));
       const migratedSlots = [];
       for (const [i, a] of oldAppointments.entries()) {
@@ -897,7 +917,7 @@ export default function App() {
         ...oldExpenses.map((e, i) => ({ id: String(e.id || `import-expense-${i}`), type: 'expense', amount: Number(e.amount || 0), note: [e.category, e.note].filter(Boolean).join(' · '), date: e.date || keyOf(new Date()), createdAt: Date.now(), legacyData: e }))
       ];
       const migrated = {
-        students: activeStudents, trash: oldTrash, slots: migratedSlots,
+        students: activeStudents, archivedStudents, trash: oldTrash, slots: migratedSlots,
         schedulePublished: false, workStart: '08:00', workEnd: '20:00',
         transactions: migratedTransactions,
         legacyData: { school: data.school || {}, dailyCash: data.dailyCash || [], activityLog: data.activityLog || [], messages: data.messages || [], legacyImport150Done: !!data.legacyImport150Done },
@@ -906,7 +926,7 @@ export default function App() {
         vehicles: Array.isArray(data.vehicles) ? data.vehicles : [], records: Array.isArray(data.records) ? data.records : []
       };
       Alert.alert('Импорт из «Моей автошколы»',
-        `Найдено учеников: ${activeStudents.length}\nЗаписей в корзине: ${oldTrash.length}\nЗанятий календаря: ${migratedSlots.length}\nФинансовых операций: ${migratedTransactions.length}\n\nТекущие данные «Формулы» будут заменены.`, [
+        `Найдено учеников: ${activeStudents.length}\nВ архиве: ${archivedStudents.length}\nЗаписей в корзине: ${oldTrash.length}\nЗанятий календаря: ${migratedSlots.length}\nФинансовых операций: ${migratedTransactions.length}\n\nТекущие данные «Формулы» будут заменены.`, [
         { text: 'Отмена', style: 'cancel' },
         { text: 'Импортировать', style: 'destructive', onPress: async () => {
           await applyRestoredData(migrated);
@@ -1162,7 +1182,9 @@ export default function App() {
                 ]}>
                   {item === 'Корзина'
                     ? `Корзина (${trash.length})`
-                    : item}
+                    : item === 'Архив'
+                      ? `Архив (${archivedStudents.length})`
+                      : item}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -1328,7 +1350,7 @@ export default function App() {
             <TouchableOpacity style={[styles.primaryButton, styles.studentFormSave]} onPress={saveStudent}>
               <Text style={styles.primaryButtonText}>{editingStudentId ? 'Сохранить изменения' : '＋ Добавить ученика'}</Text>
             </TouchableOpacity>
-            {editingStudentId ? <TouchableOpacity style={styles.studentFormDelete} onPress={() => { const student = students.find(x => x.id === editingStudentId); setStudentModal(false); if (student) moveStudentToTrash(student); }}><Text style={styles.studentFormDeleteText}>Удалить</Text></TouchableOpacity> : null}
+            {editingStudentId ? <TouchableOpacity style={styles.studentFormDelete} onPress={() => { const student = students.find(x => x.id === editingStudentId) || archivedStudents.find(x => x.id === editingStudentId); setStudentModal(false); if (student) moveStudentToTrash(student); }}><Text style={styles.studentFormDeleteText}>🗑</Text></TouchableOpacity> : null}
             <TouchableOpacity style={styles.studentFormCancel} onPress={() => setStudentModal(false)}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
           </View>
         </View>
@@ -1735,18 +1757,44 @@ export default function App() {
                 </Text>
               ) : null}
 
-              <TouchableOpacity
-                style={styles.deleteStudentButton}
-                onPress={() => moveStudentToTrash(student)}
-              >
-                <Text style={styles.deleteStudentText}>
-                  В корзину
-                </Text>
-              </TouchableOpacity>
             </TouchableOpacity>
           ))}
         </View>
       )}
+    </View>
+  );
+
+  // Архив завершивших обучение учеников
+  const restoreArchivedStudent = student => {
+    setArchivedStudents(prev => prev.filter(item => item.id !== student.id));
+    setStudents(prev => sortStudents([...prev.filter(item => item.id !== student.id), student]));
+  };
+
+  const renderArchive = () => (
+    <View style={styles.content}>
+      <View style={styles.sectionRow}>
+        <Text style={styles.sectionTitle}>Архив учеников</Text>
+        <Text style={styles.countText}>{sortedArchivedStudents.length}</Text>
+      </View>
+      <Text style={styles.mutedParagraph}>Здесь находятся ученики, выполнившие весь пакет занятий. Их карточки и история сохраняются.</Text>
+      {sortedArchivedStudents.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyIcon}>▤</Text>
+          <Text style={styles.emptyTitle}>Архив пока пуст</Text>
+          <Text style={styles.emptyHint}>Ученик автоматически попадёт сюда после завершения всех занятий по пакету.</Text>
+        </View>
+      ) : sortedArchivedStudents.map(student => (
+        <View key={student.id} style={styles.trashCard}>
+          <TouchableOpacity style={{flex:1}} onPress={() => setStudentDetails(student)}>
+            <Text style={styles.studentName}>{student.name}</Text>
+            {!!student.phone && <Text style={styles.studentDetail}>{student.phone}</Text>}
+            <Text style={styles.studentDetail}>Занятий: {student.completedLessons || 0} из {student.packageLessons || 0}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.restoreButton} onPress={() => restoreArchivedStudent(student)}>
+            <Text style={styles.restoreButtonText}>Вернуть</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
     </View>
   );
 
@@ -1795,28 +1843,11 @@ export default function App() {
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.deleteStudentButton}
-              onPress={() => deleteStudentForever(student)}
-            >
-              <Text style={styles.deleteStudentText}>
-                Удалить
-              </Text>
-            </TouchableOpacity>
           </View>
         ))
       )}
 
-      {sortedTrash.length > 0 && (
-        <TouchableOpacity
-          style={styles.clearTrashButton}
-          onPress={clearTrash}
-        >
-          <Text style={styles.clearTrashText}>
-            Очистить всю корзину
-          </Text>
-        </TouchableOpacity>
-      )}
+
     </View>
   );
 
@@ -2187,7 +2218,7 @@ export default function App() {
 
   // Детальная карточка ученика
   const renderStudentDetails = () => {
-    const detailStudent = studentDetails ? (students.find(s => s.id === studentDetails.id) || studentDetails) : null;
+    const detailStudent = studentDetails ? (students.find(s => s.id === studentDetails.id) || archivedStudents.find(s => s.id === studentDetails.id) || studentDetails) : null;
     return (
     <Modal
       visible={!!studentDetails}
@@ -2244,7 +2275,6 @@ export default function App() {
           </ScrollView>
           <View style={styles.studentFormActions}>
             <TouchableOpacity style={styles.primaryButton} onPress={() => openEditStudent(detailStudent)}><Text style={styles.primaryButtonText}>Изменить карточку</Text></TouchableOpacity>
-            <TouchableOpacity style={styles.studentFormDelete} onPress={() => moveStudentToTrash(detailStudent)}><Text style={styles.studentFormDeleteText}>Удалить ученика</Text></TouchableOpacity>
             <TouchableOpacity style={styles.studentFormCancel} onPress={() => setStudentDetails(null)}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
           </View>
         </View>
@@ -2317,6 +2347,7 @@ export default function App() {
         {screen === 'Главная' && renderHome()}
         {screen === 'Календарь занятий' && renderCalendar()}
         {screen === 'Ученики' && renderStudents()}
+        {screen === 'Архив' && renderArchive()}
         {screen === 'Корзина' && renderTrash()}
         {screen === 'Инструкторы' && renderInstructors()}
         {['Методисты', 'Автомобили', 'Экзамены', 'Документы'].includes(screen) && renderDirectory()}
@@ -2329,6 +2360,7 @@ export default function App() {
           'Главная',
           'Календарь занятий',
           'Ученики',
+          'Архив',
           'Корзина',
           'Инструкторы',
           'Методисты',
