@@ -2939,15 +2939,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '900'
   },
-
-  monthButton: {
-    backgroundColor: C.panel,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: C.line,
-    paddingVertical: 8,
-    paddingHorizontal: 10
-  },
+monthButton: {
+  backgroundColor: C.panel,
+  borderRadius: 9,
+  borderWidth: 1,
+  borderColor: C.line,
+  paddingVertical: 6,
+  paddingHorizontal: 5,
+  flexShrink: 1,
+  maxWidth: 125,
+  alignItems: 'center'
+},
 
   monthButtonText: {
     color: C.yellow,
