@@ -92,6 +92,8 @@ export default function App() {
 
   // Календарь и расписание
   const [slots, setSlots] = useState([]);
+  const [oneOffStudents, setOneOffStudents] = useState([]);
+  const [calendarView, setCalendarView] = useState('day');
   const [selectedDate, setSelectedDate] = useState(keyOf(now));
   const [monthDate, setMonthDate] = useState(
     new Date(now.getFullYear(), now.getMonth(), 1)
@@ -126,6 +128,13 @@ export default function App() {
   const [slotModal, setSlotModal] = useState(false);
   const [slotTime, setSlotTime] = useState('09:00');
   const [slotComment, setSlotComment] = useState('');
+  const [slotKind, setSlotKind] = useState('обычное');
+  const [extraModal, setExtraModal] = useState(false);
+  const [extraSearch, setExtraSearch] = useState('');
+  const [extraAmount, setExtraAmount] = useState('');
+  const [extraSelectedStudent, setExtraSelectedStudent] = useState(null);
+  const [extraSlot, setExtraSlot] = useState(null);
+  const [extraOneOffName, setExtraOneOffName] = useState('');
   const [editingSlot, setEditingSlot] = useState(null);
   const [copyModal, setCopyModal] = useState(false);
   const [copyTargetDate, setCopyTargetDate] = useState(keyOf(now));
@@ -155,6 +164,9 @@ export default function App() {
   const [editingTransactionAmount, setEditingTransactionAmount] = useState('');
 
   const [studentDetails, setStudentDetails] = useState(null);
+  const [reportStartDate, setReportStartDate] = useState(keyOf(new Date(now.getFullYear(), now.getMonth(), 1)));
+  const [reportEndDate, setReportEndDate] = useState(keyOf(now));
+  const [reportMetricOpen, setReportMetricOpen] = useState('');
   const [directoryName, setDirectoryName] = useState('');
   const [directoryPhone, setDirectoryPhone] = useState('');
   const [directoryNote, setDirectoryNote] = useState('');
@@ -191,6 +203,7 @@ export default function App() {
           if (Array.isArray(data.slots)) {
             setSlots(data.slots);
           }
+          if (Array.isArray(data.oneOffStudents)) setOneOffStudents(data.oneOffStudents);
 
           if (data.schedulePublishedByInstructor && typeof data.schedulePublishedByInstructor === 'object') {
             setSchedulePublishedByInstructor(data.schedulePublishedByInstructor);
@@ -239,6 +252,7 @@ export default function App() {
         trash,
         archivedStudents,
         slots,
+        oneOffStudents,
         schedulePublishedByInstructor,
         workStart,
         workEnd,
@@ -261,6 +275,7 @@ export default function App() {
     trash,
     archivedStudents,
     slots,
+    oneOffStudents,
     schedulePublishedByInstructor,
     workStart,
     workEnd,
@@ -359,6 +374,7 @@ export default function App() {
     students.find(s => s.id === id)?.name ||
     trash.find(s => s.id === id)?.name ||
     archivedStudents.find(s => s.id === id)?.name ||
+    oneOffStudents.find(s => s.id === id)?.name ||
     '';
 
   const selectedDateLabel = formatDate(selectedDate);
@@ -529,6 +545,7 @@ export default function App() {
     setEditingSlot(null);
     setSlotTime('09:00');
     setSlotComment('');
+    setSlotKind('обычное');
     setSlotModal(true);
   };
 
@@ -537,6 +554,7 @@ export default function App() {
     setEditingSlot(slot);
     setSlotTime(timeOf(slot.start));
     setSlotComment(slot.comment || '');
+    setSlotKind(slot.kind === 'extra' ? 'доп' : 'обычное');
     setSlotModal(true);
   };
 
@@ -561,6 +579,7 @@ export default function App() {
     }
 
     const slot = {
+      ...(editingSlot || {}),
       id: editingSlot?.id || String(Date.now()),
       date: selectedDate,
       start,
@@ -568,36 +587,67 @@ export default function App() {
       instructor: activeInstructor,
       comment: slotComment.trim(),
       studentId: editingSlot?.studentId || null,
-      status: editingSlot?.status || 'free'
+      status: editingSlot?.status || 'free',
+      kind: slotKind === 'доп' ? 'extra' : 'regular'
     };
 
     if (slot.instructor && !instructorRecords.some(x => (x.name || x.fullName) === slot.instructor)) {
       setInstructorRecords(prev => [...prev, { id: `instructor-${Date.now()}`, name: slot.instructor, phone: '', car: '', plate: '' }]);
     }
 
-    setSlots(prev => {
-      const withoutCurrent = prev.filter(s => s.id !== slot.id);
-      const conflict = withoutCurrent.some(s =>
-        s.date === slot.date &&
-        s.instructor === slot.instructor &&
-        start < s.end &&
-        start + DURATION > s.start
-      );
-
-      if (conflict) {
-        Alert.alert(
-          'Время занято',
-          'У этого инструктора уже есть занятие в выбранное время.'
-        );
-        return prev;
-      }
-
-      return [...withoutCurrent, slot].sort((a, b) =>
-        a.date.localeCompare(b.date) || a.start - b.start
-      );
-    });
+    const withoutCurrent = slots.filter(s => s.id !== slot.id);
+    const conflict = withoutCurrent.some(s =>
+      s.date === slot.date && s.instructor === slot.instructor &&
+      start < s.end && start + DURATION > s.start
+    );
+    if (conflict) {
+      Alert.alert('Время занято', 'У этого инструктора уже есть занятие в выбранное время.');
+      return;
+    }
+    setSlots([...withoutCurrent, slot].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start));
 
     setSlotModal(false);
+    if (slot.kind === 'extra' && !slot.extraStudentName) {
+      setExtraSlot(slot); setExtraSelectedStudent(null); setExtraSearch('');
+      setExtraAmount(''); setExtraOneOffName(''); setExtraModal(true);
+    }
+  };
+
+  const allSchoolStudents = [...students, ...archivedStudents];
+  const extraMatches = allSchoolStudents
+    .filter(student => student.name?.toLowerCase().includes(extraSearch.trim().toLowerCase()))
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'));
+
+  const saveExtraLesson = () => {
+    const amount = Number(String(extraAmount).replace(',', '.'));
+    if (!extraSlot) return;
+    if (!Number.isFinite(amount) || amount <= 0) { Alert.alert('Укажите сумму', 'Введите сумму дополнительного занятия больше нуля.'); return; }
+    const existing = extraSelectedStudent;
+    const name = existing?.name || extraOneOffName.trim() || extraSearch.trim();
+    if (!name) { Alert.alert('Введите фамилию', 'Укажите фамилию или ФИО ученика.'); return; }
+    const oneOff = !existing;
+    const oneOffId = oneOff ? `extra-student-${Date.now()}` : null;
+    const instructorRecord = instructorRecords.find(x => (x.name || x.fullName) === extraSlot.instructor);
+    const lesson = { id: `extra-${Date.now()}`, date: extraSlot.date, slotId: extraSlot.id,
+      studentId: existing?.id || oneOffId, studentName: name,
+      instructorId: instructorRecord?.id || extraSlot.instructor,
+      instructorName: extraSlot.instructor, amount };
+    if (oneOff) {
+      setOneOffStudents(prev => [...prev, { id: oneOffId, name, phone: '', createdAt: Date.now(),
+        instructorId: instructorRecord?.id || extraSlot.instructor, instructorName: extraSlot.instructor, lessons: [lesson] }]);
+    } else {
+      const update = student => student.id === existing.id ? { ...student, extraLessons: [...(student.extraLessons || []), lesson] } : student;
+      setStudents(prev => prev.map(update)); setArchivedStudents(prev => prev.map(update));
+      setStudentDetails(prev => prev?.id === existing.id ? { ...prev, extraLessons: [...(prev.extraLessons || []), lesson] } : prev);
+    }
+    setSlots(prev => prev.map(slot => slot.id === extraSlot.id ? { ...slot, kind: 'extra', studentId: existing?.id || oneOffId,
+      extraStudentName: name, extraAmount: amount, extraInstructor: extraSlot.instructor, status: 'done' } : slot));
+    setTransactions(prev => [{ id: `extra-payment-${Date.now()}`, type: 'income', amount,
+      note: `Дополнительное занятие: ${name}`, date: extraSlot.date, createdAt: Date.now(),
+      studentId: existing?.id || oneOffId, instructorId: instructorRecord?.id || extraSlot.instructor,
+      instructorName: extraSlot.instructor, studentName: name, extraLessonId: lesson.id }, ...prev]);
+    setExtraModal(false); setExtraSlot(null); setExtraSelectedStudent(null);
+    setExtraSearch(''); setExtraAmount(''); setExtraOneOffName('');
   };
 
   const deleteSlot = slot => {
@@ -645,7 +695,7 @@ export default function App() {
   const changeSlotStatus = (slot, status) => {
     const previousStatus = slot.status;
     if (previousStatus === status) return;
-    if (slot.studentId && (previousStatus === 'done' || status === 'done')) {
+    if (slot.kind !== 'extra' && slot.studentId && (previousStatus === 'done' || status === 'done')) {
       const delta = status === 'done' ? 1 : -1;
       const sourceStudent = students.find(student => student.id === slot.studentId) ||
         archivedStudents.find(student => student.id === slot.studentId);
@@ -747,7 +797,7 @@ export default function App() {
       const backup = {
         app: 'formula-driving-school', version: 3,
         createdAt: new Date().toISOString(),
-        students, trash, archivedStudents, slots, schedulePublishedByInstructor, workStart, workEnd,
+        students, trash, archivedStudents, slots, oneOffStudents, schedulePublishedByInstructor, workStart, workEnd,
         transactions, instructors: instructorRecords, methodists: methodistRecords,
         vehicles, records: schoolRecords, legacyData, activeInstructor
       };
@@ -803,6 +853,7 @@ export default function App() {
         ...completedStudents
       ],
       slots: Array.isArray(restored.slots) ? restored.slots : [],
+      oneOffStudents: Array.isArray(restored.oneOffStudents) ? restored.oneOffStudents : [],
       schedulePublishedByInstructor: restored.schedulePublishedByInstructor && typeof restored.schedulePublishedByInstructor === 'object' ? restored.schedulePublishedByInstructor : (restored.activeInstructor && restored.schedulePublished ? { [restored.activeInstructor]: true } : {}),
       workStart: restored.workStart || '08:00', workEnd: restored.workEnd || '20:00',
       transactions: Array.isArray(restored.transactions) ? restored.transactions : [],
@@ -814,7 +865,7 @@ export default function App() {
       activeInstructor: typeof restored.activeInstructor === 'string' ? restored.activeInstructor : ''
     };
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
-    setStudents(normalized.students); setTrash(normalized.trash); setArchivedStudents(normalized.archivedStudents); setSlots(normalized.slots);
+    setStudents(normalized.students); setTrash(normalized.trash); setArchivedStudents(normalized.archivedStudents); setSlots(normalized.slots); setOneOffStudents(normalized.oneOffStudents);
     setSchedulePublishedByInstructor(normalized.schedulePublishedByInstructor); setWorkStart(normalized.workStart);
     setWorkEnd(normalized.workEnd); setTransactions(normalized.transactions);
     setInstructorRecords(normalized.instructors); setMethodistRecords(normalized.methodists);
@@ -1082,7 +1133,7 @@ export default function App() {
             <View style={{flex:1}}>
               <Text style={styles.studentName}>{item.note || (type === 'income' ? 'Поступление' : 'Расход')}</Text>
               <Text style={styles.studentDetail}>{formatDate(item.date)}{item.instructorName ? ` · ${item.instructorName}` : ''}</Text>
-              {!!item.studentId && <Text style={styles.studentDetail}>{activeStudents.find(x => x.id === item.studentId)?.name || 'Ученик'}</Text>}
+              {!!item.studentId && <Text style={styles.studentDetail}>{item.studentName || activeStudents.find(x => x.id === item.studentId)?.name || archivedStudents.find(x => x.id === item.studentId)?.name || oneOffStudents.find(x => x.id === item.studentId)?.name || 'Ученик'}</Text>}
             </View>
             <Text style={[styles.studentName,{color:type === 'income' ? C.green : C.red}]}>{type === 'income' ? '+' : '−'}{Number(item.amount).toLocaleString('ru-RU')} ₽</Text>
             <View style={{alignItems:'flex-end',gap:7}}>{item.type === 'income' && <TouchableOpacity onPress={() => {setEditingTransaction(item);setEditingTransactionAmount(String(item.amount));}}><Text style={styles.slotActionText}>Изменить</Text></TouchableOpacity>}<TouchableOpacity onPress={() => removeTransaction(item)}><Text style={styles.slotDeleteText}>Удалить</Text></TouchableOpacity></View>
@@ -1093,26 +1144,52 @@ export default function App() {
   };
 
   const renderReports = () => {
-    const income = activeTransactions.filter(x => x.type === 'income').reduce((n, x) => n + Number(x.amount || 0), 0);
-    const expense = activeTransactions.filter(x => x.type === 'expense').reduce((n, x) => n + Number(x.amount || 0), 0);
-    const debt = activeStudents.reduce((n, x) => n + Math.max(0, Number(x.price || 0) - Number(x.paid || 0)), 0);
-    const done = activeSlots.filter(x => x.status === 'done').length;
-    const missed = activeSlots.filter(x => x.status === 'прогул').length;
-    const booked = activeSlots.filter(x => x.status === 'booked').length;
+    const inPeriod = value => !!value && value >= reportStartDate && value <= reportEndDate;
+    const periodSlots = activeSlots.filter(slot => inPeriod(slot.date));
+    const periodTransactions = activeTransactions.filter(item => inPeriod(item.date));
+    const incomeRows = periodTransactions.filter(item => item.type === 'income');
+    const expenseRows = periodTransactions.filter(item => item.type === 'expense');
+    const income = incomeRows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const expense = expenseRows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const debt = activeStudents.reduce((sum, student) => sum + Math.max(0, Number(student.price || 0) - Number(student.paid || 0)), 0);
+    const remaining = activeStudents.reduce((sum, student) => sum + Math.max(0, Number(student.packageLessons || 0) - Number(student.completedLessons || 0)), 0);
+    const doneRows = periodSlots.filter(slot => slot.status === 'done');
     const metrics = [
-      ['Ученики', activeStudents.length], ['Инструктор', activeInstructor || '—'],
-      ['Занятия проведены', done], ['Запланированы', booked], ['Прогулы', missed],
-      ['Поступления', `${income.toLocaleString('ru-RU')} ₽`],
-      ['Расходы', `${expense.toLocaleString('ru-RU')} ₽`],
-      ['Баланс', `${(income - expense).toLocaleString('ru-RU')} ₽`],
-      ['Задолженность', `${debt.toLocaleString('ru-RU')} ₽`]
+      { key:'students', label:'Активные ученики', value:activeStudents.length, color:C.yellow },
+      { key:'done', label:'Проведённые занятия', value:doneRows.length, color:C.green },
+      { key:'remaining', label:'Оставшиеся занятия', value:remaining, color:C.blue },
+      { key:'result', label:'Финансовый результат', value:`${(income-expense).toLocaleString('ru-RU')} ₽`, color:income-expense>=0?C.green:C.red },
+      { key:'income', label:'Поступления', value:`${income.toLocaleString('ru-RU')} ₽`, color:C.green },
+      { key:'expense', label:'Расходы', value:`${expense.toLocaleString('ru-RU')} ₽`, color:C.red },
+      { key:'debt', label:'Долги учеников', value:`${debt.toLocaleString('ru-RU')} ₽`, color:C.red }
     ];
+    const detailRows = reportMetricOpen === 'students' ? activeStudents.map(x=>`${x.name} · осталось ${Math.max(0,Number(x.packageLessons||0)-Number(x.completedLessons||0))}`)
+      : reportMetricOpen === 'done' ? doneRows.map(x=>`${formatDate(x.date)} · ${timeOf(x.start)} · ${x.extraStudentName || studentNameOf(x.studentId) || 'Занятие'}${x.kind==='extra'?' · Доп':''}`)
+      : reportMetricOpen === 'remaining' ? activeStudents.filter(x=>Number(x.packageLessons||0)>Number(x.completedLessons||0)).map(x=>`${x.name} · ${Math.max(0,Number(x.packageLessons||0)-Number(x.completedLessons||0))} занятий`)
+      : reportMetricOpen === 'income' ? incomeRows.map(x=>`${formatDate(x.date)} · ${x.note || 'Поступление'} · ${Number(x.amount||0).toLocaleString('ru-RU')} ₽`)
+      : reportMetricOpen === 'expense' ? expenseRows.map(x=>`${formatDate(x.date)} · ${x.note || 'Расход'} · ${Number(x.amount||0).toLocaleString('ru-RU')} ₽`)
+      : reportMetricOpen === 'debt' ? activeStudents.filter(x=>Number(x.price||0)>Number(x.paid||0)).map(x=>`${x.name} · долг ${Math.max(0,Number(x.price||0)-Number(x.paid||0)).toLocaleString('ru-RU')} ₽`)
+      : [`Поступления: ${income.toLocaleString('ru-RU')} ₽`, `Расходы: ${expense.toLocaleString('ru-RU')} ₽`, `Итого: ${(income-expense).toLocaleString('ru-RU')} ₽`];
+    const selectedMetric = metrics.find(x=>x.key===reportMetricOpen);
     return <View style={styles.content}>
-      <Text style={styles.sectionTitle}>Отчёт инструктора: {activeInstructor || 'не выбран'}</Text>
-      <View style={styles.dashboard}>{metrics.map(([label, value]) => <View key={label} style={styles.dashboardCard}><Text style={styles.dashboardNumber}>{value}</Text><Text style={styles.dashboardLabel}>{label}</Text></View>)}</View>
-      <Text style={styles.mutedParagraph}>Показатели рассчитаны только по ученикам, расписанию и операциям выбранного инструктора.</Text>
-      <TouchableOpacity style={styles.secondaryButton} onPress={() => changeScreen('Касса')}><Text style={styles.secondaryButtonText}>Открыть кассу</Text></TouchableOpacity>
-      <TouchableOpacity style={styles.secondaryButton} onPress={() => changeScreen('Расходы')}><Text style={styles.secondaryButtonText}>Открыть расходы</Text></TouchableOpacity>
+      <Text style={styles.sectionTitle}>Отчёты · {activeInstructor || 'инструктор не выбран'}</Text>
+      <Text style={styles.fieldLabel}>Период отчёта</Text>
+      <View style={styles.compactFieldsRow}>
+        <View style={styles.compactField}><Text style={styles.compactFieldLabel}>С</Text><TouchableOpacity style={styles.compactDateInput} onPress={()=>openDatePicker('reportStartDate',reportStartDate)}><Text style={styles.compactDateText}>{formatDate(reportStartDate)}</Text></TouchableOpacity></View>
+        <View style={styles.compactField}><Text style={styles.compactFieldLabel}>По</Text><TouchableOpacity style={styles.compactDateInput} onPress={()=>openDatePicker('reportEndDate',reportEndDate)}><Text style={styles.compactDateText}>{formatDate(reportEndDate)}</Text></TouchableOpacity></View>
+      </View>
+      {reportStartDate > reportEndDate ? <Text style={[styles.mutedParagraph,{color:C.red}]}>Начало периода не может быть позже окончания.</Text> : <Text style={styles.mutedParagraph}>Нажмите на любой показатель, чтобы открыть подробности. Финансовые показатели и проведённые занятия учитывают выбранный период.</Text>}
+      <View style={styles.dashboard}>{metrics.map(metric=><TouchableOpacity key={metric.key} activeOpacity={0.8} style={styles.dashboardCard} onPress={()=>setReportMetricOpen(metric.key)}><Text style={[styles.dashboardNumber,{color:metric.color}]}>{metric.value}</Text><Text style={styles.dashboardLabel}>{metric.label}</Text><Text style={{color:C.muted,fontSize:10,marginTop:6}}>Подробнее ›</Text></TouchableOpacity>)}</View>
+      <TouchableOpacity style={styles.secondaryButton} onPress={()=>changeScreen('Касса')}><Text style={styles.secondaryButtonText}>Открыть кассу</Text></TouchableOpacity>
+      <TouchableOpacity style={styles.secondaryButton} onPress={()=>changeScreen('Расходы')}><Text style={styles.secondaryButtonText}>Открыть расходы</Text></TouchableOpacity>
+      <Modal visible={!!reportMetricOpen} transparent animationType="slide" onRequestClose={()=>setReportMetricOpen('')}>
+        <View style={styles.modalOverlay}><View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>{selectedMetric?.label || 'Подробности отчёта'}</Text>
+          <Text style={styles.studentDetail}>{formatDate(reportStartDate)} — {formatDate(reportEndDate)}</Text>
+          <ScrollView style={{maxHeight:390}}>{detailRows.length ? detailRows.map((row,index)=><View key={`${reportMetricOpen}-${index}`} style={styles.trashCard}><Text style={[styles.studentDetail,{color:C.white,flex:1}]}>{row}</Text></View>) : <Text style={styles.mutedParagraph}>Нет данных за выбранный период.</Text>}</ScrollView>
+          <TouchableOpacity style={styles.secondaryButton} onPress={()=>setReportMetricOpen('')}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
+        </View></View>
+      </Modal>
     </View>;
   };
 
@@ -1236,6 +1313,8 @@ export default function App() {
     if (datePickerTarget === 'studentEndDate') setStudentEndDate(value);
     if (datePickerTarget === 'copyTargetDate') setCopyTargetDate(value);
     if (datePickerTarget === 'calendar') { setSelectedDate(value); setMonthDate(new Date(date.getFullYear(), date.getMonth(), 1)); }
+    if (datePickerTarget === 'reportStartDate') setReportStartDate(value);
+    if (datePickerTarget === 'reportEndDate') setReportEndDate(value);
     setDatePickerOpen(false);
   };
 
@@ -1464,6 +1543,11 @@ export default function App() {
             {editingSlot ? 'Изменить занятие' : 'Новый слот'}
           </Text>
 
+          <Text style={styles.fieldLabel}>Тип занятия</Text>
+          <View style={styles.filterRow}>
+            <TouchableOpacity style={[styles.filterChip, slotKind === 'обычное' && styles.filterChipActive]} onPress={() => setSlotKind('обычное')} disabled={!!editingSlot}><Text style={styles.filterChipText}>Обычное</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.filterChip, slotKind === 'доп' && {backgroundColor:'#352044',borderColor:'#A65BD8'}]} onPress={() => setSlotKind('доп')} disabled={!!editingSlot}><Text style={[styles.filterChipText, slotKind === 'доп' && {color:'#D9A5FF'}]}>Доп · фиолетовый</Text></TouchableOpacity>
+          </View>
           <View style={styles.compactFieldsRow}>
             <View style={styles.compactField}>
               <Text style={styles.compactFieldLabel}>Начало</Text>
@@ -1515,6 +1599,33 @@ export default function App() {
             {editingSlot ? <TouchableOpacity style={styles.studentFormDelete} onPress={() => deleteSlot(editingSlot)}><Text style={styles.studentFormDeleteText}>Удалить занятие</Text></TouchableOpacity> : null}
             <TouchableOpacity style={styles.studentFormCancel} onPress={() => setSlotModal(false)}><Text style={styles.secondaryButtonText}>Закрыть</Text></TouchableOpacity>
           </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+
+  const renderExtraModal = () => (
+    <Modal visible={extraModal} transparent animationType="slide" onRequestClose={() => setExtraModal(false)}>
+      <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>Дополнительное занятие</Text>
+          <Text style={styles.studentDetail}>Разовая карточка ученика · инструктор: {extraSlot?.instructor || activeInstructor}</Text>
+          <Text style={styles.fieldLabel}>Фамилия или ФИО ученика</Text>
+          <TextInput style={styles.input} value={extraSearch} onChangeText={value => { setExtraSearch(value); setExtraSelectedStudent(null); }} placeholder="Начните вводить фамилию" placeholderTextColor={C.muted}/>
+          <ScrollView style={{maxHeight:210}} keyboardShouldPersistTaps="handled">
+            {extraMatches.map(student => (
+              <TouchableOpacity key={student.id} style={[styles.trashCard, extraSelectedStudent?.id === student.id && {borderColor:C.yellow}]} onPress={() => {setExtraSelectedStudent(student);setExtraSearch(student.name);setExtraOneOffName('');}}>
+                <View style={{flex:1}}><Text style={styles.studentName}>{student.name}</Text><Text style={styles.studentDetail}>{archivedStudents.some(x=>x.id===student.id) ? 'Архив' : 'Ученик школы'} · {getStudentInstructor(student)?.name || student.instructorName || 'Инструктор не назначен'}</Text></View>
+                {extraSelectedStudent?.id === student.id && <Text style={{color:C.green}}>✓</Text>}
+              </TouchableOpacity>
+            ))}
+            {!!extraSearch.trim() && extraMatches.length === 0 && <Text style={styles.mutedParagraph}>В школе и архиве не найден. Будет создана отдельная разовая карточка.</Text>}
+          </ScrollView>
+          {!extraSelectedStudent && <><Text style={styles.fieldLabel}>ФИО для разовой карточки</Text><TextInput style={styles.input} value={extraOneOffName} onChangeText={setExtraOneOffName} placeholder="Фамилия Имя Отчество" placeholderTextColor={C.muted}/></>}
+          <Text style={styles.fieldLabel}>Сумма занятия, ₽</Text>
+          <TextInput style={styles.input} value={extraAmount} onChangeText={setExtraAmount} keyboardType="decimal-pad" placeholder="Например, 1500" placeholderTextColor={C.muted}/>
+          <TouchableOpacity style={styles.primaryButton} onPress={saveExtraLesson}><Text style={styles.primaryButtonText}>Сохранить дополнительное занятие</Text></TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryButton} onPress={() => {setExtraModal(false);setExtraSlot(null);}}><Text style={styles.secondaryButtonText}>Отмена</Text></TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -1878,15 +1989,16 @@ export default function App() {
   );
 
   // Карточка занятия
-  const renderSlotCard = slot => {
+  const renderSlotCard = (slot, fullWidth = false) => {
     const status = STATUS[slot.status] || STATUS.free;
-    const studentName = studentNameOf(slot.studentId);
+    const studentName = slot.kind === 'extra' ? (slot.extraStudentName || studentNameOf(slot.studentId)) : studentNameOf(slot.studentId);
+    const slotColor = slot.kind === 'extra' ? '#A65BD8' : status.color;
 
     return (
-      <View key={slot.id} style={styles.slotCard}>
+      <View key={slot.id} style={[styles.slotCard, fullWidth && {width:'100%'}]}>
         <View style={[
           styles.slotStatusBar,
-          { backgroundColor: status.color }
+          { backgroundColor: slotColor }
         ]} />
 
         <TouchableOpacity
@@ -1901,8 +2013,8 @@ export default function App() {
             1,5 часа
           </Text>
 
-          <Text style={styles.slotStatus}>
-            {status.title}
+          <Text style={[styles.slotStatus, slot.kind === 'extra' && {color:'#D9A5FF'}]}>
+            {slot.kind === 'extra' ? 'Дополнительное занятие' : status.title}
           </Text>
 
           {!!slot.instructor && (
@@ -1917,6 +2029,7 @@ export default function App() {
             </Text>
           )}
 
+          {slot.kind === 'extra' && <Text style={[styles.slotComment,{color:'#D9A5FF'}]}>{Number(slot.extraAmount || 0).toLocaleString('ru-RU')} ₽ · {slot.extraInstructor || slot.instructor}</Text>}
           {!!slot.comment && (
             <Text style={styles.slotComment}>
               {slot.comment}
@@ -2020,6 +2133,11 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
+      <View style={styles.filterRow}>
+        <TouchableOpacity style={[styles.filterChip, calendarView === 'day' && styles.filterChipActive]} onPress={() => setCalendarView('day')}><Text style={styles.filterChipText}>По дням</Text></TouchableOpacity>
+        <TouchableOpacity style={[styles.filterChip, calendarView === 'week' && styles.filterChipActive]} onPress={() => setCalendarView('week')}><Text style={styles.filterChipText}>Вся неделя</Text></TouchableOpacity>
+      </View>
+
       {monthOpen && (
         <View style={styles.monthPanel}>
           <View style={styles.monthNavigation}>
@@ -2101,6 +2219,15 @@ export default function App() {
       </Text>
 
       <Text style={styles.mutedParagraph}>Расписание инструктора: {activeInstructor || 'не выбран'}.</Text>
+      {calendarView === 'week' && (() => {
+        const base = parseDateKey(selectedDate) || new Date();
+        const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - ((base.getDay() + 6) % 7), 12);
+        const dates = Array.from({length:7}, (_, i) => { const d = new Date(monday); d.setDate(monday.getDate()+i); return keyOf(d); });
+        return <View style={{gap:10,marginBottom:12}}>{dates.map(date => {
+          const items = slots.filter(x => x.date === date && x.instructor === activeInstructor).sort((a,b)=>a.start-b.start);
+          return <View key={date} style={styles.formCard}><TouchableOpacity onPress={()=>{setSelectedDate(date);setMonthDate(new Date((parseDateKey(date)||new Date()).getFullYear(),(parseDateKey(date)||new Date()).getMonth(),1));}}><Text style={[styles.studentName,{color:date===selectedDate?C.yellow:C.white}]}>{['Вс','Пн','Вт','Ср','Чт','Пт','Сб'][(parseDateKey(date)||new Date()).getDay()]} · {formatDate(date)} · {items.length} слотов</Text></TouchableOpacity>{items.length ? <View style={{gap:7}}>{items.map(item=>renderSlotCard(item,true))}</View> : <Text style={styles.studentDetail}>Нет занятий</Text>}</View>;
+        })}</View>;
+      })()}
 
       <View style={styles.publishRow}>
         <Text style={styles.publishLabel}>
@@ -2120,7 +2247,7 @@ export default function App() {
         </TouchableOpacity>
       </View>
 
-      {daySlots.length === 0 ? (
+      {calendarView === 'day' && (daySlots.length === 0 ? (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyIcon}>▦</Text>
           <Text style={styles.emptyTitle}>
@@ -2134,7 +2261,7 @@ export default function App() {
         <View style={styles.slotsGrid}>
           {daySlots.map(renderSlotCard)}
         </View>
-      )}
+      ))}
 
       <TouchableOpacity
         style={styles.primaryButton}
@@ -2284,8 +2411,10 @@ export default function App() {
               </Text>
               <Text style={styles.studentDetail}>Инструктор: {instructorRecords.find(x => String(x.id) === String(detailStudent.instructorId))?.name || instructorRecords.find(x => (x.name || x.fullName) === detailStudent.instructorId)?.name || detailStudent.instructorId || 'Не назначен'}</Text>
               {!!detailStudent.comment && <Text style={styles.studentDetail}>Комментарий: {detailStudent.comment}</Text>}
+              <Text style={styles.fieldLabel}>Дополнительные занятия</Text>
+              {(detailStudent.extraLessons || []).length ? (detailStudent.extraLessons || []).map(lesson => <Text key={lesson.id} style={styles.studentDetail}>{formatDate(lesson.date)} · {Number(lesson.amount || 0).toLocaleString('ru-RU')} ₽ · Провёл: {lesson.instructorName || '—'}</Text>) : <Text style={styles.studentDetail}>Дополнительных занятий пока нет.</Text>}
               <Text style={styles.fieldLabel}>Платежи</Text>
-              {activeTransactions.filter(t => t.type === 'income' && (t.studentId === detailStudent.id || (!t.studentId && (t.note || '').includes(detailStudent.name)))).map(t => (
+              {activeTransactions.filter(t => t.type === 'income' && !t.extraLessonId && (t.studentId === detailStudent.id || (!t.studentId && (t.note || '').includes(detailStudent.name)))).map(t => (
                 <Text key={t.id} style={styles.studentDetail}>{formatDate(t.date)} · {Number(t.amount || 0).toLocaleString('ru-RU')} ₽ · {t.note}</Text>
               ))}
 
@@ -2400,11 +2529,11 @@ export default function App() {
       {renderDrawer()}
       {renderStudentModal()}
       {renderSlotModal()}
+      {renderExtraModal()}
       {renderStudentChoice()}
       {renderWorkModal()}
       {renderCopyModal()}
       {renderStudentDetails()}
-      {renderDatePicker()}
       {renderDatePicker()}
       {renderHomeInstructorPicker()}
       {renderPaymentStudentPicker()}

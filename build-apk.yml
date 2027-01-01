@@ -40,5 +40,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: moya-avtoshkola-apk
+          name: Formula-Android-APK
           path: android/app/build/outputs/apk/release/app-release.apk
