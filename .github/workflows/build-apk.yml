@@ -1,18 +1,47 @@
-name: Build Android APK
+name: Build Формула from uploaded ZIP
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+    paths:
+      - 'formula-upload.zip'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Unpack uploaded project ZIP
+        shell: bash
+        run: |
+          if [ -f formula-upload.zip ]; then
+            mkdir -p /tmp/formula-upload
+            unzip -oq formula-upload.zip -d /tmp/formula-upload
+
+            PROJECT_DIR="$(find /tmp/formula-upload -mindepth 1 -maxdepth 3 -type f -name package.json -printf '%h\n' | head -n 1)"
+            if [ -z "$PROJECT_DIR" ]; then
+              echo "Не найден package.json внутри formula-upload.zip"
+              exit 1
+            fi
+
+            rsync -a --delete \
+              --exclude='.git/' \
+              --exclude='.github/' \
+              --exclude='formula-upload.zip' \
+              "$PROJECT_DIR/" ./
+          else
+            echo "formula-upload.zip не найден. Запустите workflow после загрузки ZIP."
+            exit 1
+          fi
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -40,5 +69,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: moya-avtoshkola-apk
+          name: formula-apk
           path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
